@@ -4,12 +4,15 @@ const t = (en: string, zh: string): Localized => ({ en, zh });
 const residenceAct = "https://www.gesetze-im-internet.de/aufenthg_2004/__20a.html";
 const commencement = "https://www.recht.bund.de/bgbl/1/2023/217/regelungstext.pdf?__blob=publicationFile&v=2";
 
+export const deOpportunityCardFaq = "https://www.make-it-in-germany.com/en/visa-recognition/opportunity-card/questions-answers";
+
 export const deCardCases = [
   { value: "first-abroad", label: t("First search Opportunity Card from outside Germany", "从德国境外首次申请求职机会卡") },
   { value: "first-in-germany", label: t("First search Opportunity Card while in Germany", "在德国境内首次申请求职机会卡") },
   { value: "repeat", label: t("New search Opportunity Card after a previous search card ended", "上一张求职机会卡到期后再次申请") },
   { value: "follow-up", label: t("Extend an initial search card as a follow-up Opportunity Card", "将首次求职机会卡续为后续机会卡") },
   { value: "further-extension", label: t("Extend a follow-up Opportunity Card again", "再次延长已获批的后续机会卡") },
+  { value: "extend-search", label: t("Extend a shorter initial search card within the first year", "在首年内延长较短的首次求职机会卡") },
 ] as const;
 
 function source(applicableWhen: Localized, evidence: Localized): RuleSource {

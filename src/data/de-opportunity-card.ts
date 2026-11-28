@@ -1,5 +1,5 @@
 import type { Condition, Localized, Policy, RuleExpression, RuleSource, ScoreCategory } from "../domain/policy";
-import { deFirstAbroad } from "./de-opportunity-card-scope";
+import { deFirstAbroad, deOpportunityCardFaq as federalFaq } from "./de-opportunity-card-scope";
 import { de2026MonthlyMeansEur } from "./matching-profile";
 
 const t = (en: string, zh: string): Localized => ({ en, zh });
@@ -7,7 +7,7 @@ const t = (en: string, zh: string): Localized => ({ en, zh });
 const residenceAct = "https://www.gesetze-im-internet.de/aufenthg_2004/__20a.html";
 const pointsAct = "https://www.gesetze-im-internet.de/aufenthg_2004/__20b.html";
 const annex = "https://www.gesetze-im-internet.de/aufenthg_2004/anlage.html";
-const federalFaq = "https://www.make-it-in-germany.com/en/visa-recognition/opportunity-card/questions-answers";
+export const dePointsFundingEnd = "2027-01-01";
 const federalHandbook = "https://www.auswaertiges-amt.de/resource/blob/207816/fcd6e66ccc3b169cc3569cec05cdebcf/visumhandbuch-data.pdf";
 const commencement = "https://www.recht.bund.de/bgbl/1/2023/217/regelungstext.pdf?__blob=publicationFile&v=2";
 
@@ -60,7 +60,7 @@ const fundsSource: RuleSource = {
   ),
   effectiveDateUrl: federalFaq,
   effectiveFrom: "2026-01-01",
-  effectiveUntil: "2027-01-01",
+  effectiveUntil: dePointsFundingEnd,
 };
 
 const contractSource = officialSource(

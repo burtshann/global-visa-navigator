@@ -40,8 +40,8 @@ export const routes: readonly Route[] = [
     description: { en: "A residence route for looking for qualified employment in Germany.", zh: "用于在德国寻找符合要求的工作岗位。" },
     officialUrl: "https://www.make-it-in-germany.com/en/visa-recognition/opportunity-card/job-search",
     scope: {
-      en: "Choose where you are applying and which card you need. The standard 2026 amount is used only for the dated 2026 points check. Ask the responsible authority about evidence for later years.",
-      zh: "请选择申请地点及申请情形。2026 年标准金额仅用于 2026 年的积分路径核对。之后年度适用的证明请向主管机关确认。",
+      en: "Choose where you are applying and which card you need. For ordinary extension of a shorter initial search card, confirm the 12-month total limit and the evidence with the local immigration authority.",
+      zh: "请选择申请地点及申请情形。较短的首次求职机会卡如需普通延期，请向当地外国人管理部门核对累计 12 个月上限及所需证明。",
     },
     policy: deOpportunityCardPolicy,
     policies: [deOpportunityCardPointsPolicy, ...deOpportunityCardScopedPolicies],

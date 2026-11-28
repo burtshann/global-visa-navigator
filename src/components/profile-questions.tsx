@@ -113,6 +113,14 @@ const questions: Record<string, Question> = {
     type: "choice", section: "application", options: deCardCases,
     label: { en: "Which Opportunity Card application are you checking?", zh: "你要核对哪一类机会卡申请？" },
   },
+  "answer:deSearchAtMaximum": {
+    type: "yes-no", section: "application",
+    label: { en: "Has your initial search card already reached a total duration of 12 months?", zh: "你的首次求职机会卡是否已累计满 12 个月？" },
+  },
+  "answer:deSearchWithinMaximum": {
+    type: "yes-no", section: "application",
+    label: { en: "Would your requested extension keep the total duration at 12 months or less?", zh: "本次申请的普通延期是否会使总时长仍在 12 个月以内（含）？" },
+  },
   "answer:deRepeatInGermany": {
     type: "yes-no", section: "application",
     label: { en: "Will you be in Germany when you apply again?", zh: "再次递交申请时，你会在德国境内吗？" },
@@ -229,6 +237,11 @@ export type ProfileDraft = Readonly<Partial<Record<string, string>>>;
 function showQuestion(input: string, draft: ProfileDraft) {
   const situation = draft["answer:deCardCase"];
   switch (input) {
+    case "answer:deSearchAtMaximum":
+    case "answer:deSearchWithinMaximum":
+      return situation === "extend-search";
+    case "answer:deLivelihoodEvidence":
+      return Boolean(situation && situation !== "extend-search" && situation !== "further-extension");
     case "answer:deRepeatInGermany":
     case "answer:deRepeatWaitConfirmed":
       return situation === "repeat";
@@ -250,6 +263,10 @@ export function getRuleQuestionGroups(routes: readonly Route[]): QuestionGroup[]
   const seen = new Set<string>();
   return routes.flatMap((route) => {
     const inputs = new Set<string>(routePolicies(route).flatMap(policyInputs));
+    if (inputs.has("answer:deCardCase")) {
+      inputs.add("answer:deSearchAtMaximum");
+      inputs.add("answer:deSearchWithinMaximum");
+    }
     if (inputs.has("answer:deCombinedMonthlyEur")) {
       inputs.add("answer:deContractNetEurMonthly");
       inputs.add("answer:deBlockedEurMonthly");
@@ -318,11 +335,12 @@ function QuestionControl({ id, question, language, value, onChange }: {
   );
 }
 
-export function RuleQuestions({ groups, language, draft, onChange }: {
+export function RuleQuestions({ groups, language, draft, onChange, onRecheckDe }: {
   groups: readonly QuestionGroup[];
   language: Language;
   draft: ProfileDraft;
   onChange: (input: string, value: string) => void;
+  onRecheckDe: () => void;
 }) {
   if (groups.length === 0) return null;
 
@@ -350,6 +368,14 @@ export function RuleQuestions({ groups, language, draft, onChange }: {
                 </div>
               );
             })}
+            {route.id === "de-opportunity-card" && draft["answer:deCardCase"] && (
+              <div>
+                <button type="button" className="text-button" onClick={onRecheckDe}>
+                  {copy.deRecheckEvidence[language]}
+                </button>
+                <p className="field-help">{copy.deRecheckEvidenceHelp[language]}</p>
+              </div>
+            )}
           </fieldset>
         ))}
       </div>

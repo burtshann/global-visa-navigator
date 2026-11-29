@@ -6,16 +6,16 @@ const officialGuidance = { en: "Official Opportunity Card guidance", zh: "机会
 
 const coverageText = {
   expired: {
-    en: "Points mechanism: funding evidence for the current year still needs verification. The earlier assessment window has ended.",
-    zh: "积分路径：本年度资金标准仍待核实。上一核对周期已结束。",
+    en: "For the points mechanism, funding evidence for the current year still needs verification. The earlier assessment window has ended.",
+    zh: "积分路径本年度资金标准仍待核实。上一核对周期已结束。",
   },
   unpublished: {
-    en: "Points mechanism: no approved rule snapshot is currently published for personal checks.",
-    zh: "积分路径：目前没有已批准发布的规则快照可供个人核对。",
+    en: "The points mechanism is awaiting publication of an approved rule snapshot for personal checks.",
+    zh: "积分路径仍待发布经批准的个人核对规则快照。",
   },
   unavailable: {
-    en: "Points mechanism: the rules could not be verified for this assessment date.",
-    zh: "积分路径：未能核实本次核对日期适用的规则。",
+    en: "The points mechanism’s rules could not be verified for this assessment date.",
+    zh: "积分路径仍待核实本次日期适用的规则。",
   },
 };
 

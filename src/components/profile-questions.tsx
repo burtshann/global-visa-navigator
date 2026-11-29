@@ -230,7 +230,7 @@ const questions: Record<string, Question> = {
   },
 };
 
-type Field = { input: string; id: string; question: Question };
+type Field = { input: string; id: string; question: Question; usedByRule: boolean };
 type QuestionGroup = { route: Route; fields: Field[] };
 export type ProfileDraft = Readonly<Partial<Record<string, string>>>;
 
@@ -258,26 +258,35 @@ function showQuestion(input: string, draft: ProfileDraft) {
 }
 
 const orderedInputs = Object.keys(questions);
+const deDisplayInputs = new Set([
+  "answer:deCardCase", "answer:outsideEuEfta", "answer:deSearchAtMaximum", "answer:deSearchWithinMaximum",
+]);
+
+export function readDeDisplayContext(draft: ProfileDraft) {
+  return {
+    applicationCase: deCardCases.find(({ value }) => value === draft["answer:deCardCase"])?.value,
+    outsideScope: draft["answer:outsideEuEfta"] === "no",
+    exceedsExtensionLimit: draft["answer:deSearchAtMaximum"] === "yes" || draft["answer:deSearchWithinMaximum"] === "no",
+  };
+}
 
 export function getRuleQuestionGroups(routes: readonly Route[]): QuestionGroup[] {
   const seen = new Set<string>();
   return routes.flatMap((route) => {
     const inputs = new Set<string>(routePolicies(route).flatMap(policyInputs));
-    if (inputs.has("answer:deCardCase")) {
-      inputs.add("answer:deSearchAtMaximum");
-      inputs.add("answer:deSearchWithinMaximum");
-    }
     if (inputs.has("answer:deCombinedMonthlyEur")) {
       inputs.add("answer:deContractNetEurMonthly");
       inputs.add("answer:deBlockedEurMonthly");
     }
     const fields = orderedInputs.flatMap((input) => {
-      if (!inputs.has(input) || seen.has(input)) return [];
+      const usedByRule = inputs.has(input);
+      const usedForDisplay = route.id === "de-opportunity-card" && deDisplayInputs.has(input);
+      if ((!usedByRule && !usedForDisplay) || seen.has(input)) return [];
       seen.add(input);
       const id = input === "age" ? "profile-age"
         : input === "jobOffer" ? "profile-offer"
         : `question-${route.id}-${input.slice("answer:".length)}`;
-      return [{ input, id, question: questions[input] }];
+      return [{ input, id, question: questions[input], usedByRule }];
     });
     return fields.length > 0 ? [{ route, fields }] : [];
   });
@@ -288,9 +297,9 @@ export function readProfile(draft: ProfileDraft, groups: readonly QuestionGroup[
   let jobOffer: boolean | undefined;
   const answers: Record<string, string | number | boolean> = {};
   for (const { fields } of groups) {
-    for (const { input, question } of fields) {
+    for (const { input, question, usedByRule } of fields) {
       const value = draft[input];
-      if (!value || !showQuestion(input, draft)) continue;
+      if (!usedByRule || !value || !showQuestion(input, draft)) continue;
 
       if (input === "age") age = Number(value);
       else if (input === "jobOffer") jobOffer = value === "yes";
@@ -368,7 +377,7 @@ export function RuleQuestions({ groups, language, draft, onChange, onRecheckDe }
                 </div>
               );
             })}
-            {route.id === "de-opportunity-card" && draft["answer:deCardCase"] && (
+            {route.id === "de-opportunity-card" && routePolicies(route).length > 0 && draft["answer:deCardCase"] && (
               <div>
                 <button type="button" className="text-button" onClick={onRecheckDe}>
                   {copy.deRecheckEvidence[language]}

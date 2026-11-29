@@ -1,5 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 import { rm, writeFile } from "node:fs/promises";
+import { routes } from "../src/data/catalog";
+import { deOpportunityCardPointsPolicy } from "../src/data/de-opportunity-card";
+import { buildAssessment } from "../src/server/assessment";
+import { snapshotDigest } from "../src/server/policy-snapshots";
+import { resolvePublishedRoutes } from "../src/server/published-policies";
 
 async function openEnglish(page: Page) {
   await page.goto("/");
@@ -469,4 +474,87 @@ test("keeps same-context German drafts across a failed refresh and clears outdat
   await page.getByRole("button", { name: "Recheck Opportunity Card evidence" }).click();
   await expect(answer("deLivelihoodEvidence")).toHaveValue("");
   await expect(answer("deCardCase")).toHaveValue("first-in-germany");
+});
+
+
+function germanPointsAssessment(approved: boolean, berlinNewYear = false) {
+  const policy = deOpportunityCardPointsPolicy;
+  const rows = approved ? [{
+    route_id: "de-opportunity-card", policy_key: policy.id, stage: policy.stage, version: policy.version,
+    snapshot_sha256: snapshotDigest(policy), rule_snapshot: policy,
+  }] : [];
+  return buildAssessment(
+    { availability: "available", routes: resolvePublishedRoutes(routes, rows) },
+    new Date(berlinNewYear ? "2026-12-31T23:01:00Z" : "2026-12-31T22:59:00Z"),
+  );
+}
+
+for (const coverage of ["expired", "unpublished"] as const) {
+  test(`retains German guidance when the last applicable snapshot becomes ${coverage}`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    let assessment = germanPointsAssessment(true);
+    await page.route("**/api/assessment", (route) => route.fulfill({ json: assessment }));
+    await openEnglish(page);
+    await page.getByLabel("Main goal").selectOption("job-search");
+    const answer = (name: string) => page.locator(`#question-de-opportunity-card-${name}`);
+    await answer("outsideEuEfta").selectOption("yes");
+    await answer("deCardCase").selectOption("first-abroad");
+
+    const results = await checkProfile(page);
+    const points = results.locator('[data-policy-id="de-opportunity-card-points"]');
+    const notice = results.locator(`[data-de-points-coverage="${coverage}"]`);
+    await expect(points.getByText(/EUR 1,091 per month/)).toBeVisible();
+    await answer("deBlockedEurMonthly").fill("1091");
+
+    assessment = coverage === "expired" ? germanPointsAssessment(true, true) : germanPointsAssessment(false);
+    expect(assessment.policies["de-opportunity-card"]).toBeUndefined();
+    await checkProfile(page);
+    await expect(notice).toBeVisible();
+    await expect(notice.getByRole("link")).toHaveAttribute("href", /questions-answers/);
+    await expect(results.getByRole("heading", { name: "Opportunity Card", exact: true })).toBeVisible();
+    await expect(points).toHaveCount(0);
+    await expect(results.getByText(/EUR 1,091/)).toHaveCount(0);
+    await expect(answer("deCardCase")).toHaveValue("first-abroad");
+    await expect(answer("outsideEuEfta")).toHaveValue("yes");
+    await expect(answer("deBlockedEurMonthly")).toHaveCount(0);
+
+    assessment = germanPointsAssessment(true);
+    await checkProfile(page);
+    await expect(notice).toHaveCount(0);
+    await expect(points).toBeVisible();
+    await expect(answer("deBlockedEurMonthly")).toHaveValue(coverage === "expired" ? "" : "1091");
+    await answer("deGermanLevel").selectOption("none");
+    await answer("deEnglishLevel").selectOption("none");
+    await checkProfile(page);
+    await expect(points.getByText("A checked requirement is unmet", { exact: true })).toBeVisible();
+
+    await answer("outsideEuEfta").selectOption("no");
+    await checkProfile(page);
+    await expect(points.getByText("These checks do not apply", { exact: true })).toBeVisible();
+    await expect(results.locator("[data-de-points-coverage]")).toHaveCount(0);
+  });
+}
+
+test("offers German scope and ordinary-extension guidance with no approved snapshots", async ({ page }) => {
+  await page.route("**/api/assessment", (route) => route.fulfill({ json: germanPointsAssessment(false) }));
+  await openEnglish(page);
+  await page.getByLabel("Main goal").selectOption("job-search");
+  const results = await checkProfile(page);
+  const answer = (name: string) => page.locator(`#question-de-opportunity-card-${name}`);
+  await expect(results.locator("[data-de-points-coverage]")).toHaveCount(0);
+  await expect(answer("deBlockedEurMonthly")).toHaveCount(0);
+
+  await answer("outsideEuEfta").selectOption("yes");
+  await answer("deCardCase").selectOption("first-abroad");
+  await checkProfile(page);
+  await expect(results.locator('[data-de-points-coverage="unpublished"]')).toBeVisible();
+  await expect(results.locator("[data-policy-id]")).toHaveCount(0);
+
+  await answer("deCardCase").selectOption("extend-search");
+  await answer("deSearchAtMaximum").selectOption("yes");
+  await checkProfile(page);
+  const extension = results.getByRole("region", { name: "Extension of a shorter initial search card" });
+  await expect(extension.getByText(/already reached 12 months/)).toBeVisible();
+  await expect(extension.getByText("Application conditions not checked", { exact: true })).toBeVisible();
+  await expect(results.locator("[data-policy-id]")).toHaveCount(0);
 });

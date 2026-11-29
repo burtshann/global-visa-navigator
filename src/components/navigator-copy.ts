@@ -43,6 +43,12 @@ export const copy = {
   cleared: { en: "Answers and results cleared.", zh: "已清除答案及匹配结果。" },
   checked: { en: "Rule checks updated.", zh: "已更新规则核对结果。" },
   checking: { en: "Fetching current rules…", zh: "正在获取当前规则…" },
+  deEvidenceNeedsReview: { en: "Confirm the evidence again for this Opportunity Card application.", zh: "请重新核实这次机会卡申请的相关证明。" },
+  deRecheckEvidence: { en: "Recheck Opportunity Card evidence", zh: "重新核对机会卡证明" },
+  deRecheckEvidenceHelp: {
+    en: "Use this if the authority, filing date, permit or job has changed. Switching the application type also clears application-specific evidence.",
+    zh: "主管机关、递交日期、居留许可或工作发生变化时，请使用此按钮。切换申请情形也会清除针对原申请的证明确认。",
+  },
   checkFailed: { en: "Current rules could not be loaded. Your answers are still here. Please try again.", zh: "暂时无法加载当前规则。你的答案仍在本页，请重试。" },
   pathwayQuestions: { en: "Pathway-specific questions", zh: "路径专项问题" },
   pathwayQuestionsIntro: {
@@ -154,9 +160,5 @@ export const specificQuestions: Record<string, Localized> = {
   deRecognizedQualification: {
     en: "Do you hold a qualifying German vocational qualification or degree, or a foreign qualification recognised as equivalent in Germany?",
     zh: "你是否持有符合要求的德国职业资格或学位，或在德国获认可为同等资格的外国学历或职业资格？",
-  },
-  deLivelihoodEvidence: {
-    en: "Can you document sufficient means to support yourself under the official Opportunity Card rules?",
-    zh: "你能否按机会卡官方规定提供足以维持生活的财力证明？",
   },
 };

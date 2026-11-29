@@ -1,5 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 import { rm, writeFile } from "node:fs/promises";
+import { routes } from "../src/data/catalog";
+import { deOpportunityCardPointsPolicy } from "../src/data/de-opportunity-card";
+import { buildAssessment } from "../src/server/assessment";
+import { snapshotDigest } from "../src/server/policy-snapshots";
+import { resolvePublishedRoutes } from "../src/server/published-policies";
 
 async function openEnglish(page: Page) {
   await page.goto("/");
@@ -61,7 +66,7 @@ test("calculates Opportunity Card points from entered profile evidence", async (
 
   const question = (answer: string) => page.locator(`#question-de-opportunity-card-${answer}`);
   await question("outsideEuEfta").selectOption("yes");
-  await question("deApplyingFromAbroad").selectOption("yes");
+  await question("deCardCase").selectOption("first-abroad");
   await question("deQualificationBasis").selectOption("academic");
   await question("deGermanLevel").selectOption("B1");
   await question("deEnglishLevel").selectOption("none");
@@ -310,4 +315,246 @@ test.describe("mobile viewport", () => {
     await expect(employmentPass.getByText("Full eligibility still needs review", { exact: true })).toBeVisible();
     await expect(employmentPass.getByText(/Asia\/Singapore/)).toBeVisible();
   });
+});
+
+test("requires fresh German evidence when the application type or location changes", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openEnglish(page);
+  await page.getByLabel("Main goal").selectOption("job-search");
+  const answer = (name: string) => page.locator(`#question-de-opportunity-card-${name}`);
+  await answer("outsideEuEfta").selectOption("yes");
+  await answer("deCardCase").selectOption("first-abroad");
+  await answer("deRecognizedQualification").selectOption("yes");
+  await answer("deLivelihoodEvidence").selectOption("yes");
+  const results = await checkProfile(page);
+  const policy = (id: string) => results.locator(`[data-policy-id="de-opportunity-card-${id}"]`);
+  const met = "All checked conditions met";
+  const unknown = "More information needed";
+  await expect(policy("skilled-worker").getByText(met, { exact: true })).toBeVisible();
+
+  await answer("deCardCase").selectOption("first-in-germany");
+  await expect(results).toHaveCount(0);
+  await expect(answer("deLivelihoodEvidence")).toHaveValue("");
+  await expect(answer("deRecognizedQualification")).toHaveValue("yes");
+  await answer("deSection3Or4Title").selectOption("yes");
+  await checkProfile(page);
+  await expect(policy("in-germany").getByText(unknown, { exact: true })).toBeVisible();
+  await answer("deLivelihoodEvidence").selectOption("yes");
+  await checkProfile(page);
+  await expect(policy("in-germany").getByText(met, { exact: true })).toBeVisible();
+
+  await answer("deCardCase").selectOption("repeat");
+  await answer("deRepeatInGermany").selectOption("no");
+  await answer("deRepeatWaitConfirmed").selectOption("yes");
+  await expect(answer("deSection3Or4Title")).toHaveCount(0);
+  await checkProfile(page);
+  await expect(policy("repeat").getByText(unknown, { exact: true })).toBeVisible();
+  await answer("deLivelihoodEvidence").selectOption("yes");
+
+  await answer("deRepeatInGermany").selectOption("yes");
+  await expect(answer("deLivelihoodEvidence")).toHaveValue("");
+  await expect(answer("deSection3Or4Title")).toHaveValue("");
+  await checkProfile(page);
+  await expect(policy("repeat").getByText(unknown, { exact: true })).toBeVisible();
+
+  await answer("deCardCase").selectOption("follow-up");
+  for (const question of ["deFollowUpDuringSearch", "deFollowUpQualifiedJob", "deFollowUpAgencyConsent", "deFollowUpNoOtherTitle"]) {
+    await answer(question).selectOption("yes");
+  }
+  await checkProfile(page);
+  await expect(policy("follow-up").getByText(unknown, { exact: true })).toBeVisible();
+  await answer("deLivelihoodEvidence").selectOption("yes");
+  await checkProfile(page);
+  await expect(policy("follow-up").getByText(met, { exact: true })).toBeVisible();
+  await answer("deFollowUpQualifiedJob").selectOption("no");
+  await answer("deFollowUpQualifiedJob").selectOption("yes");
+  await expect(answer("deFollowUpAgencyConsent")).toHaveValue("");
+  await expect(answer("deLivelihoodEvidence")).toHaveValue("");
+});
+
+test("shows an unassessed ordinary search-card extension separately from a follow-up", async ({ page }) => {
+  await openEnglish(page);
+  await page.getByLabel("Main goal").selectOption("job-search");
+  const answer = (name: string) => page.locator(`#question-de-opportunity-card-${name}`);
+  await answer("outsideEuEfta").selectOption("yes");
+  await answer("deCardCase").selectOption("extend-search");
+  // A six-month initial card with a requested extension bringing the total to 12 months.
+  await answer("deSearchAtMaximum").selectOption("no");
+  await answer("deSearchWithinMaximum").selectOption("yes");
+  const results = await checkProfile(page);
+  const notice = results.getByRole("region", { name: "Extension of a shorter initial search card" });
+  await expect(notice.getByText("Application conditions not checked", { exact: true })).toBeVisible();
+  await expect(notice.getByText(/total limit of 12 months/)).toBeVisible();
+  await expect(notice.getByText(/cannot receive an ordinary extension/)).toHaveCount(0);
+  await expect(notice.getByRole("link")).toHaveAttribute("href", /questions-answers/);
+  await expect(results.locator('[data-policy-id="de-opportunity-card-follow-up"]')).toHaveCount(0);
+
+  await answer("deSearchWithinMaximum").selectOption("no");
+  await checkProfile(page);
+  await expect(notice.getByText(/would exceed 12 months/)).toBeVisible();
+
+  await answer("deSearchWithinMaximum").selectOption("");
+  await answer("deSearchAtMaximum").selectOption("yes");
+  await checkProfile(page);
+  await expect(notice.getByText(/already reached 12 months/)).toBeVisible();
+
+  await answer("deCardCase").selectOption("further-extension");
+  await checkProfile(page);
+  await expect(notice).toHaveCount(0);
+  const followUp = results.locator('[data-policy-id="de-opportunity-card-follow-up"]');
+  await expect(followUp.getByText("A checked requirement is unmet", { exact: true })).toBeVisible();
+  await expect(followUp.getByText(/A further extension as an Opportunity Card is excluded/)).toBeVisible();
+});
+
+test("explains why the German points check is unavailable at Berlin midnight", async ({ page }) => {
+  const serverClock = ".next/e2e-assessment-clock";
+  try {
+    await writeFile(serverClock, "2026-12-31T22:59:00Z");
+    await openEnglish(page);
+    await page.getByLabel("Main goal").selectOption("job-search");
+    const answer = (name: string) => page.locator(`#question-de-opportunity-card-${name}`);
+    await answer("outsideEuEfta").selectOption("yes");
+    await answer("deCardCase").selectOption("first-abroad");
+    await answer("deRecognizedQualification").selectOption("no");
+    await answer("deLivelihoodEvidence").selectOption("yes");
+    const results = await checkProfile(page);
+    const germany = results.locator('[data-route-id="de-opportunity-card"]');
+    const points = germany.locator('[data-policy-id="de-opportunity-card-points"]');
+    await expect(germany.locator("time")).toHaveText("2026-12-31");
+    await expect(points.getByText(/EUR 1,091 per month/)).toBeVisible();
+
+    await writeFile(serverClock, "2026-12-31T23:01:00Z");
+    await checkProfile(page);
+    await expect(germany.locator("time")).toHaveText("2027-01-01");
+    await expect(points).toHaveCount(0);
+    await expect(germany.getByText(/EUR 1,091/)).toHaveCount(0);
+    await expect(answer("deLivelihoodEvidence")).toHaveValue("");
+    const coverage = germany.locator('[data-de-points-coverage="expired"]');
+    await expect(coverage).toContainText("funding evidence for the current year still needs verification");
+    await expect(coverage.getByRole("link")).toHaveAttribute("href", /questions-answers/);
+  } finally {
+    await rm(serverClock, { force: true });
+  }
+});
+
+
+test("keeps same-context German drafts across a failed refresh and clears outdated evidence on a new snapshot", async ({ page }) => {
+  await openEnglish(page);
+  await page.getByLabel("Main goal").selectOption("job-search");
+  const answer = (name: string) => page.locator(`#question-de-opportunity-card-${name}`);
+  await answer("outsideEuEfta").selectOption("yes");
+  await answer("deCardCase").selectOption("first-in-germany");
+  await answer("deSection3Or4Title").selectOption("yes");
+  await answer("deLivelihoodEvidence").selectOption("yes");
+
+  await page.route("**/api/assessment", (route) => route.fulfill({ status: 503 }));
+  await page.getByRole("button", { name: "Check published rules" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Current rules could not be loaded" })).toBeVisible();
+  await expect(answer("deLivelihoodEvidence")).toHaveValue("yes");
+
+  await page.unroute("**/api/assessment");
+  const results = await checkProfile(page);
+  const domestic = results.locator('[data-policy-id="de-opportunity-card-in-germany"]');
+  await expect(domestic.getByText("All checked conditions met", { exact: true })).toBeVisible();
+
+  await page.route("**/api/assessment", async (route) => {
+    const response = await route.fetch();
+    const assessment = await response.json();
+    const opportunityCard = assessment.policies["de-opportunity-card"];
+    opportunityCard.policies = opportunityCard.policies.map((policy: { id: string; version: string }) =>
+      policy.id === "de-opportunity-card-in-germany" ? { ...policy, version: "fixture-revision" } : policy);
+    await route.fulfill({ response, json: assessment });
+  });
+  await checkProfile(page);
+  await expect(domestic.getByText("More information needed", { exact: true })).toBeVisible();
+  await expect(answer("deSection3Or4Title")).toHaveValue("");
+  await expect(answer("outsideEuEfta")).toHaveValue("yes");
+
+  await answer("deLivelihoodEvidence").selectOption("yes");
+  await page.getByRole("button", { name: "Recheck Opportunity Card evidence" }).click();
+  await expect(answer("deLivelihoodEvidence")).toHaveValue("");
+  await expect(answer("deCardCase")).toHaveValue("first-in-germany");
+});
+
+
+function germanPointsAssessment(approved: boolean, berlinNewYear = false) {
+  const policy = deOpportunityCardPointsPolicy;
+  const rows = approved ? [{
+    route_id: "de-opportunity-card", policy_key: policy.id, stage: policy.stage, version: policy.version,
+    snapshot_sha256: snapshotDigest(policy), rule_snapshot: policy,
+  }] : [];
+  return buildAssessment(
+    { availability: "available", routes: resolvePublishedRoutes(routes, rows) },
+    new Date(berlinNewYear ? "2026-12-31T23:01:00Z" : "2026-12-31T22:59:00Z"),
+  );
+}
+
+for (const coverage of ["expired", "unpublished"] as const) {
+  test(`retains German guidance when the last applicable snapshot becomes ${coverage}`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    let assessment = germanPointsAssessment(true);
+    await page.route("**/api/assessment", (route) => route.fulfill({ json: assessment }));
+    await openEnglish(page);
+    await page.getByLabel("Main goal").selectOption("job-search");
+    const answer = (name: string) => page.locator(`#question-de-opportunity-card-${name}`);
+    await answer("outsideEuEfta").selectOption("yes");
+    await answer("deCardCase").selectOption("first-abroad");
+
+    const results = await checkProfile(page);
+    const points = results.locator('[data-policy-id="de-opportunity-card-points"]');
+    const notice = results.locator(`[data-de-points-coverage="${coverage}"]`);
+    await expect(points.getByText(/EUR 1,091 per month/)).toBeVisible();
+    await answer("deBlockedEurMonthly").fill("1091");
+
+    assessment = coverage === "expired" ? germanPointsAssessment(true, true) : germanPointsAssessment(false);
+    expect(assessment.policies["de-opportunity-card"]).toBeUndefined();
+    await checkProfile(page);
+    await expect(notice).toBeVisible();
+    await expect(notice.getByRole("link")).toHaveAttribute("href", /questions-answers/);
+    await expect(results.getByRole("heading", { name: "Opportunity Card", exact: true })).toBeVisible();
+    await expect(points).toHaveCount(0);
+    await expect(results.getByText(/EUR 1,091/)).toHaveCount(0);
+    await expect(answer("deCardCase")).toHaveValue("first-abroad");
+    await expect(answer("outsideEuEfta")).toHaveValue("yes");
+    await expect(answer("deBlockedEurMonthly")).toHaveCount(0);
+
+    assessment = germanPointsAssessment(true);
+    await checkProfile(page);
+    await expect(notice).toHaveCount(0);
+    await expect(points).toBeVisible();
+    await expect(answer("deBlockedEurMonthly")).toHaveValue(coverage === "expired" ? "" : "1091");
+    await answer("deGermanLevel").selectOption("none");
+    await answer("deEnglishLevel").selectOption("none");
+    await checkProfile(page);
+    await expect(points.getByText("A checked requirement is unmet", { exact: true })).toBeVisible();
+
+    await answer("outsideEuEfta").selectOption("no");
+    await checkProfile(page);
+    await expect(points.getByText("These checks do not apply", { exact: true })).toBeVisible();
+    await expect(results.locator("[data-de-points-coverage]")).toHaveCount(0);
+  });
+}
+
+test("offers German scope and ordinary-extension guidance with no approved snapshots", async ({ page }) => {
+  await page.route("**/api/assessment", (route) => route.fulfill({ json: germanPointsAssessment(false) }));
+  await openEnglish(page);
+  await page.getByLabel("Main goal").selectOption("job-search");
+  const results = await checkProfile(page);
+  const answer = (name: string) => page.locator(`#question-de-opportunity-card-${name}`);
+  await expect(results.locator("[data-de-points-coverage]")).toHaveCount(0);
+  await expect(answer("deBlockedEurMonthly")).toHaveCount(0);
+
+  await answer("outsideEuEfta").selectOption("yes");
+  await answer("deCardCase").selectOption("first-abroad");
+  await checkProfile(page);
+  await expect(results.locator('[data-de-points-coverage="unpublished"]')).toBeVisible();
+  await expect(results.locator("[data-policy-id]")).toHaveCount(0);
+
+  await answer("deCardCase").selectOption("extend-search");
+  await answer("deSearchAtMaximum").selectOption("yes");
+  await checkProfile(page);
+  const extension = results.getByRole("region", { name: "Extension of a shorter initial search card" });
+  await expect(extension.getByText(/already reached 12 months/)).toBeVisible();
+  await expect(extension.getByText("Application conditions not checked", { exact: true })).toBeVisible();
+  await expect(results.locator("[data-policy-id]")).toHaveCount(0);
 });

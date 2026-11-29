@@ -1,4 +1,5 @@
 import type { Localized, Policy } from "@/domain/policy";
+import { deOpportunityCardScopedPolicies } from "./de-opportunity-card-scope";
 import { deOpportunityCardPointsPolicy } from "./de-opportunity-card";
 import type { Category, CountryId } from "./destinations";
 import { deOpportunityCardPolicy, ukGraduatePolicy } from "./policies";
@@ -39,11 +40,12 @@ export const routes: readonly Route[] = [
     description: { en: "A residence route for looking for qualified employment in Germany.", zh: "用于在德国寻找符合要求的工作岗位。" },
     officialUrl: "https://www.make-it-in-germany.com/en/visa-recognition/opportunity-card/job-search",
     scope: {
-      en: "The initial card has a skilled-worker mechanism and a points mechanism. Applications within Germany, repeat applications and extensions have additional rules.",
-      zh: "首次申请分为技术人才路径与积分路径。德国境内申请、再次申请和续期另有规则。",
+      en: "Choose where you are applying and which card you need. For ordinary extension of a shorter initial search card, confirm the 12-month total limit and the evidence with the local immigration authority.",
+      zh: "请选择申请地点及申请情形。较短的首次求职机会卡如需普通延期，请向当地外国人管理部门核对累计 12 个月上限及所需证明。",
     },
     policy: deOpportunityCardPolicy,
-    policies: [deOpportunityCardPointsPolicy],
+    policies: [deOpportunityCardPointsPolicy, ...deOpportunityCardScopedPolicies],
+    policyTimeZone: "Europe/Berlin",
   },
   {
     id: "us-h1b", countryId: "US", category: "skilled-work",

@@ -5,12 +5,15 @@ import type { Route } from "../data/catalog";
 import { categoryLabels, countries, type Category, type Country } from "../data/destinations";
 import { evaluatePathway, type Evaluation, type Policy, type Profile } from "../domain/policy";
 import { prepareMatchingProfile } from "../data/matching-profile";
-import type { Assessment } from "../server/assessment";
+import type { Assessment, DePointsCoverage } from "../server/assessment";
+import { clearDeApplicationEvidence, deAssessmentContext, refreshDeApplicationEvidence, updateDeApplicationDraft } from "./de-opportunity-card-draft";
+import { DePointsCoverageNotice, DeSearchExtensionNotice } from "./de-opportunity-card-notices";
 import { copy } from "./navigator-copy";
 import { OfficialLink, PolicyDetails, PolicyStatus, routePolicies, type Language } from "./policy-result";
-import { getRuleQuestionGroups, readProfile, RuleQuestions, type ProfileDraft } from "./profile-questions";
+import { getRuleQuestionGroups, readDeDisplayContext, readProfile, RuleQuestions, type ProfileDraft } from "./profile-questions";
 
 type CheckedPolicy = ReturnType<typeof evaluatePathway> & { policy: Policy };
+type SubmittedCheck = { profile: Profile; deContext: ReturnType<typeof readDeDisplayContext> };
 
 const priority: Record<Evaluation["status"], number> = {
   "conditions-met": 0,
@@ -31,11 +34,12 @@ function assessmentRoutes(directory: readonly Route[], assessment: Assessment) {
   return directory.map((route) => ({ ...route, ...assessment.policies[route.id] }));
 }
 
-function MatchCard({ route, policies, language, localDate }: {
+function MatchCard({ route, policies, language, localDate, pointsCoverage }: {
   route: Route;
   policies: readonly CheckedPolicy[];
   language: Language;
   localDate?: string;
+  pointsCoverage?: DePointsCoverage;
 }) {
   const country = countriesById.get(route.countryId);
   const relevance = policies[0]?.relevance;
@@ -53,6 +57,7 @@ function MatchCard({ route, policies, language, localDate }: {
         </div>
         <div><dt>{t("fullEligibility")}</dt><dd>{t("fullEligibilityUnverified")}</dd></div>
       </dl>
+      {pointsCoverage && <DePointsCoverageNotice coverage={pointsCoverage} language={language} />}
       {policies.map(({ policy, outcome }) => (
         <div className="match-mechanism" key={policy.id} data-policy-id={policy.id}>
           {policy.name && <h4>{policy.name[language]}</h4>}
@@ -75,8 +80,9 @@ export function VisaNavigator({ directory, initialAssessment }: {
   const [categoryFilter, setCategoryFilter] = useState<Category | "all">("all");
   const [assessment, setAssessment] = useState(initialAssessment);
   const [draft, setDraft] = useState<ProfileDraft>({});
-  const [checkedProfile, setCheckedProfile] = useState<Profile | null>(null);
-  const [formMessage, setFormMessage] = useState<"checking" | "checked" | "cleared" | "checkFailed" | null>(
+  const [submitted, setSubmitted] = useState<SubmittedCheck | null>(null);
+  const checkedProfile = submitted?.profile;
+  const [formMessage, setFormMessage] = useState<"checking" | "checked" | "cleared" | "checkFailed" | "deEvidenceNeedsReview" | null>(
     initialAssessment.availability === "unavailable" ? "checkFailed" : null,
   );
   const [comparison, setComparison] = useState<string[]>([]);
@@ -84,12 +90,18 @@ export function VisaNavigator({ directory, initialAssessment }: {
 
   const resultsTitle = useRef<HTMLHeadingElement>(null);
   const assessmentRequest = useRef<AbortController | null>(null);
+  const deContext = useRef(deAssessmentContext(initialAssessment));
   const { asOf, localDates } = assessment;
   const lastAvailableRoutes = assessmentRoutes(directory, assessment);
   const routes = assessment.availability === "unavailable" ? directory : lastAvailableRoutes;
   const routesById = new Map(routes.map((route) => [route.id, route]));
   const questions = getRuleQuestionGroups(lastAvailableRoutes);
+  const deDisplay = submitted?.deContext;
+  const showDeGuidance = (!checkedProfile?.goal || checkedProfile.goal === "job-search") && !deDisplay?.outsideScope;
+  const searchExtension = showDeGuidance && deDisplay?.applicationCase === "extend-search";
+  const abroadPoints = showDeGuidance && deDisplay?.applicationCase === "first-abroad";
   const matchedRoutes = checkedProfile && assessment.availability === "available" ? routes.flatMap((route) => {
+    if (route.id === "de-opportunity-card" && deDisplay?.applicationCase === "extend-search") return [];
     const policies = routePolicies(route)
       .map((policy) => ({ policy, ...evaluatePathway(policy, checkedProfile, localDates[route.id] ?? asOf, [route.category]) }))
       .filter(({ relevance, coverage }) => relevance !== "different-goal" && coverage === "checked-conditions")
@@ -97,6 +109,7 @@ export function VisaNavigator({ directory, initialAssessment }: {
     return policies.length > 0 ? [{ route, policies }] : [];
   }).sort((first, second) => routePriority(first.policies) - routePriority(second.policies)) : [];
   const matchesById = new Map(matchedRoutes.map(({ route, policies }) => [route.id, policies]));
+  const standalonePoints = abroadPoints && assessment.dePointsCoverage !== "current" && !matchesById.has("de-opportunity-card");
   const visibleRoutes = routes.filter((route) =>
     (countryFilter === "all" || route.countryId === countryFilter) &&
     (categoryFilter === "all" || route.category === categoryFilter),
@@ -116,7 +129,23 @@ export function VisaNavigator({ directory, initialAssessment }: {
   }
 
   function updateDraft(input: string, value: string) {
-    setDraft((previous) => ({ ...previous, [input]: value }));
+    if ((draft[input] ?? "") === value) return;
+    if (assessmentRequest.current) {
+      assessmentRequest.current.abort();
+      setFormMessage(null);
+    }
+    if (input.startsWith("answer:de") || input === "answer:outsideEuEfta" || input === "jobOffer") {
+      setSubmitted(null);
+      setFormMessage(null);
+    }
+    setDraft((previous) => updateDeApplicationDraft(previous, input, value));
+  }
+
+  function recheckDeEvidence() {
+    assessmentRequest.current?.abort();
+    setDraft(clearDeApplicationEvidence);
+    setSubmitted(null);
+    setFormMessage("deEvidenceNeedsReview");
   }
 
   async function checkProfile(event: FormEvent<HTMLFormElement>) {
@@ -124,7 +153,7 @@ export function VisaNavigator({ directory, initialAssessment }: {
     assessmentRequest.current?.abort();
     const request = new AbortController();
     assessmentRequest.current = request;
-    setCheckedProfile(null);
+    setSubmitted(null);
     setFormMessage("checking");
     try {
       const response = await fetch("/api/assessment", { cache: "no-store", signal: request.signal });
@@ -133,9 +162,15 @@ export function VisaNavigator({ directory, initialAssessment }: {
       if (request.signal.aborted) return;
       if (current.availability !== "available") throw new Error("Policy refresh failed.");
       const currentQuestions = getRuleQuestionGroups(assessmentRoutes(directory, current));
+      const refreshed = refreshDeApplicationEvidence(draft, deContext.current, deAssessmentContext(current));
+      deContext.current = refreshed.context;
       setAssessment(current);
-      setCheckedProfile(prepareMatchingProfile(readProfile(draft, currentQuestions)));
-      setFormMessage("checked");
+      setDraft(refreshed.draft);
+      setSubmitted({
+        profile: prepareMatchingProfile(readProfile(refreshed.draft, currentQuestions)),
+        deContext: readDeDisplayContext(refreshed.draft),
+      });
+      setFormMessage(refreshed.draft === draft ? "checked" : "deEvidenceNeedsReview");
     } catch {
       if (!request.signal.aborted) {
         // Keep the question definitions for the draft without showing old rules in the directory.
@@ -151,7 +186,7 @@ export function VisaNavigator({ directory, initialAssessment }: {
     event.preventDefault();
     assessmentRequest.current?.abort();
     setDraft({});
-    setCheckedProfile(null);
+    setSubmitted(null);
     setFormMessage("cleared");
   }
 
@@ -248,7 +283,7 @@ export function VisaNavigator({ directory, initialAssessment }: {
                   {categories.map(([category, label]) => <option key={category} value={category}>{label[language]}</option>)}
                 </select>
               </label>
-              <RuleQuestions groups={questions} language={language} draft={draft} onChange={updateDraft} />
+              <RuleQuestions groups={questions} language={language} draft={draft} onChange={updateDraft} onRecheckDe={recheckDeEvidence} />
               <div className="form-actions">
                 <button className="button button--primary" type="submit" disabled={formMessage === "checking"}>{t("check")} <span aria-hidden="true">→</span></button>
                 <button className="button button--outline" type="reset">{t("clear")}</button>
@@ -268,15 +303,26 @@ export function VisaNavigator({ directory, initialAssessment }: {
               <p className="policy-meta match-date">
                 {t("assessmentDate")} <time dateTime={asOf}>{asOf}</time>
               </p>
-              {matchedRoutes.length === 0 ? (
+              {searchExtension && (
+                <DeSearchExtensionNotice language={language} exceedsLimit={deDisplay.exceedsExtensionLimit} />
+              )}
+              {standalonePoints && (
+                <div className="empty-state">
+                  <h3>{routesById.get("de-opportunity-card")?.name[language]}</h3>
+                  <DePointsCoverageNotice coverage={assessment.dePointsCoverage} language={language} />
+                </div>
+              )}
+              {matchedRoutes.length === 0 && !searchExtension && !standalonePoints && (
                 <div className="empty-state">
                   <p>{t(checkedProfile.goal ? "personalEmpty" : "personalEmptyNoGoal")}</p>
                   <a className="text-link" href="#pathways">{t("goToDirectory")}</a>
                 </div>
-              ) : (
+              )}
+              {matchedRoutes.length > 0 && (
                 <ul className="route-grid">
                   {matchedRoutes.map(({ route, policies }) => (
-                    <MatchCard key={route.id} route={route} policies={policies} language={language} localDate={localDates[route.id]} />
+                    <MatchCard key={route.id} route={route} policies={policies} language={language} localDate={localDates[route.id]}
+                      pointsCoverage={route.id === "de-opportunity-card" && abroadPoints ? assessment.dePointsCoverage : undefined} />
                   ))}
                 </ul>
               )}
@@ -374,6 +420,10 @@ export function VisaNavigator({ directory, initialAssessment }: {
                     <PolicyStatus hasPolicy={policies.length > 0} language={language} />
                     {route.scope && <p className="route-scope"><strong>{t("scope")}</strong> {route.scope[language]}</p>}
                     {policies.length === 0 && <p className="route-scope">{t("browseOnlyText")}</p>}
+                    {route.id === "de-opportunity-card" && (
+                      <DePointsCoverageNotice coverage={assessment.availability === "unavailable" ? "unavailable" : assessment.dePointsCoverage}
+                        language={language} />
+                    )}
                     {policies.map((policy) => (
                       <div key={policy.id}>
                         {policy.name && <h4 className="catalog-mechanism">{policy.name[language]}</h4>}

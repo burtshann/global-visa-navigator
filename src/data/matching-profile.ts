@@ -1,4 +1,5 @@
-import type { Profile } from "../domain/policy";
+import { isDate, type Profile } from "../domain/policy";
+import { sgEpCompassCriteria } from "./sg-ep-compass";
 
 export const de2026MonthlyMeansEur = 1_091;
 
@@ -14,7 +15,7 @@ function wholeYears(value: unknown, maximum: number): number | undefined {
     : undefined;
 }
 
-export function prepareMatchingProfile(profile: Profile): Profile {
+export function prepareMatchingProfile(profile: Profile, singaporeDate?: string): Profile {
   const answers = { ...profile.answers };
   const lastFive = wholeYears(answers.deRelevantYearsLast5, 5);
   const lastSeven = wholeYears(answers.deRelevantYearsLast7, 7);
@@ -56,6 +57,19 @@ export function prepareMatchingProfile(profile: Profile): Profile {
     answers.ukSkilledCappedAnnualPayGbp = Number(annual * (hours < BigInt(4_800) ? hours : BigInt(4_800)) / hours) / 100;
     if (Number.isSafeInteger(standardPence)) answers.ukSkilledPayAtStandardHoursGbp = standardPence / 100;
     if (Number.isSafeInteger(hourlyPence)) answers.ukSkilledHourlyPayPence = hourlyPence;
+  }
+
+  const expiryInput = answers.sgEpRenewalExpiryDate;
+  const expiry = typeof expiryInput === "string" && isDate(expiryInput) ? expiryInput : undefined;
+  answers.sgEpRenewalExpiryDate = expiry ? Number(expiry.replaceAll("-", "")) : undefined;
+  // UTC midnights are used only to subtract two calendar dates already in Singapore time.
+  answers.sgEpDaysUntilExpiry = expiry && isDate(singaporeDate)
+    ? (Date.parse(`${expiry}T00:00:00Z`) - Date.parse(`${singaporeDate}T00:00:00Z`)) / 86_400_000
+    : undefined;
+  const fixedSalary = hundredths(answers.sgEpFixedMonthlySalarySgd);
+  answers.sgEpFixedMonthlySalarySgd = fixedSalary === undefined ? undefined : fixedSalary / 100;
+  for (const { id, awards } of sgEpCompassCriteria) {
+    if (!awards.some((award) => String(award) === answers[id])) answers[id] = undefined;
   }
 
   // A signed employment contract establishes that the applicant has employment

@@ -1,4 +1,5 @@
 import type { Route } from "../data/catalog";
+import { sgEpCompassCriteria } from "../data/sg-ep-compass";
 import { policyInputs, type Localized, type Profile } from "../domain/policy";
 import { copy, specificQuestions } from "./navigator-copy";
 import { routePolicies, type Language } from "./policy-result";
@@ -10,6 +11,8 @@ const sectionLabels = {
   finance: { en: "Proof of funds", zh: "资金证明" },
   ukEmployment: { en: "UK occupation and salary", zh: "英国职业及薪资" },
   ukSponsor: { en: "UK sponsor confirmations", zh: "英国担保资料确认" },
+  singaporeSalary: { en: "Employment and salary", zh: "雇主与薪资" },
+  compass: { en: "COMPASS exemptions and points", zh: "COMPASS 豁免与积分" },
 } satisfies Record<string, Localized>;
 
 type Section = keyof typeof sectionLabels;
@@ -19,8 +22,9 @@ type Question = {
   help?: Localized;
   visibleFor?: { input: string; value: string };
 } & (
-  | { type: "yes-no" }
+  | { type: "yes-no"; yesLabel?: Localized; noLabel?: Localized }
   | { type: "soc-code" }
+  | { type: "date" }
   | { type: "number"; min: number; max?: number; step?: number }
   | { type: "choice"; options: readonly { value: string; label: Localized }[] }
 );
@@ -170,12 +174,36 @@ const questions: Record<string, Question> = {
   },
   "answer:sgEpInitialApplication": {
     type: "yes-no", section: "application",
-    label: { en: "Are you checking a new Singapore Employment Pass application?", zh: "你正在核对新的新加坡 Employment Pass 申请吗？" },
-    help: { en: "Use this check for a new application. Renewal dates and requirements differ.", zh: "本次核对适用于新申请。续签的生效日期和要求有所不同。" },
+    label: { en: "Which Singapore Employment Pass application are you checking?", zh: "你正在核对哪一种新加坡就业准证申请？" },
+    yesLabel: { en: "New application", zh: "新申请" },
+    noLabel: { en: "Renewal of an existing pass", zh: "续签现有准证" },
   },
   "answer:sgEpSingaporeJobOffer": {
     type: "yes-no", section: "application",
     label: { en: "Do you have a job offer in Singapore?", zh: "你是否已获得在新加坡工作的录用邀请？" },
+    visibleFor: { input: "answer:sgEpInitialApplication", value: "yes" },
+  },
+  "answer:sgEpRenewalOrdinary": {
+    type: "yes-no", section: "application",
+    label: { en: "Which type of Employment Pass do you currently hold?", zh: "你目前持有哪种就业准证？" },
+    yesLabel: { en: "Ordinary Employment Pass", zh: "普通就业准证" },
+    noLabel: { en: "Employment Pass (Sponsorship)", zh: "担保类就业准证" },
+    help: {
+      en: "Leave this unanswered if you are unsure. For an EP (Sponsorship), the employer should verify the separate three-month renewal window with MOM.",
+      zh: "不确定时请留空。持担保类就业准证时，请由雇主与新加坡人力部核实另行适用的三个月续签窗口。",
+    },
+    visibleFor: { input: "answer:sgEpInitialApplication", value: "no" },
+  },
+  "answer:sgEpRenewalExpiryDate": {
+    type: "date", section: "application",
+    label: { en: "Expiry date on the current Employment Pass", zh: "现有就业准证到期日" },
+    help: { en: "Use the date on the current pass. The date you submit the renewal may be earlier.", zh: "请填写现有准证上的到期日。提交续签申请的日期可能更早。" },
+    visibleFor: { input: "answer:sgEpInitialApplication", value: "no" },
+  },
+  "answer:sgEpRenewalSameEmployerRole": {
+    type: "yes-no", section: "application",
+    label: { en: "Will you continue in a managerial, executive or specialised job with the same employer?", zh: "你是否会继续在同一雇主处从事管理、高管或专业岗位？" },
+    visibleFor: { input: "answer:sgEpInitialApplication", value: "no" },
   },
   "answer:sgEpAge": {
     type: "number", section: "application", min: 0, max: 120, step: 1,
@@ -183,15 +211,35 @@ const questions: Record<string, Question> = {
     help: { en: "Enter completed years. Check with MOM if your application date falls near your birthday.", zh: "填写实足年龄。如申请日接近生日，请向新加坡人力部确认。" },
   },
   "answer:sgEpFinancialSector": {
-    type: "yes-no", section: "finance",
+    type: "yes-no", section: "singaporeSalary",
     label: { en: "Is the employer classified by MOM as financial services?", zh: "雇主在人力部的行业分类是否属于金融服务业？" },
     help: { en: "Choose No only if the employer confirms another classification. Leave blank if it is unknown.", zh: "仅在雇主确认属于其他行业时选择「否」。分类未知时请留空。" },
   },
   "answer:sgEpFixedMonthlySalarySgd": {
-    type: "number", section: "finance", min: 0, step: 0.01,
-    label: { en: "Offered fixed monthly salary (SGD)", zh: "录用邀请中的固定月薪（新加坡元）" },
+    type: "number", section: "singaporeSalary", min: 0, step: 0.01,
+    label: { en: "Fixed monthly salary for this application (SGD)", zh: "本次申请的固定月薪（新加坡元）" },
     help: { en: "Enter the basic monthly salary plus fixed monthly allowances. Exclude variable bonuses, commission, overtime and benefits in kind.", zh: "填写基本月薪与每月固定津贴之和。浮动奖金、佣金、加班费及实物福利不计入。" },
   },
+  "answer:sgEpCompassOverseasIct": {
+    type: "yes-no", section: "compass",
+    label: { en: "Has the employer confirmed a qualifying overseas intra-corporate transfer?", zh: "雇主是否已确认此次申请符合海外公司内部调动资格？" },
+    help: { en: "Check the WTO GATS definition or the applicable Singapore trade agreement. Leave unconfirmed answers blank.", zh: "请核实是否符合 WTO《服务贸易总协定》或适用的新加坡贸易协定。未经核实请留空。" },
+  },
+  "answer:sgEpCompassShortRole": {
+    type: "yes-no", section: "compass",
+    label: { en: "Has the employer confirmed that the role lasts one month or less?", zh: "雇主是否已确认岗位期限为一个月或更短？" },
+    help: { en: "Choose No only if the employer confirms a longer role.", zh: "仅在雇主确认岗位期限超过一个月时选择「否」。" },
+  },
+  ...Object.fromEntries(sgEpCompassCriteria.map(({ id, label, awards }): [string, Question] => [
+    `answer:${id}`,
+    {
+      type: "choice", section: "compass", label,
+      options: awards.map((award) => ({
+        value: String(award),
+        label: { en: `${award} points`, zh: `${award} 分` },
+      })),
+    },
+  ])),
   "answer:outsideEuEfta": { type: "yes-no", section: "application", label: specificQuestions.outsideEuEfta },
   "answer:deRecognizedQualification": { type: "yes-no", section: "education", label: specificQuestions.deRecognizedQualification },
   "answer:deLivelihoodEvidence": { type: "yes-no", section: "finance", label: specificQuestions.deLivelihoodEvidence },
@@ -281,6 +329,34 @@ type Field = { input: string; id: string; question: Question };
 type QuestionGroup = { route: Route; fields: Field[] };
 export type ProfileDraft = Readonly<Partial<Record<string, string>>>;
 
+const compassEvidenceInputs = [
+  "answer:sgEpCompassOverseasIct",
+  "answer:sgEpCompassShortRole",
+  ...sgEpCompassCriteria.map(({ id }) => `answer:${id}`),
+];
+const compassApplicationInputs = [
+  "answer:sgEpInitialApplication",
+  "answer:sgEpSingaporeJobOffer",
+  "answer:sgEpAge",
+  "answer:sgEpFinancialSector",
+  "answer:sgEpFixedMonthlySalarySgd",
+  "answer:sgEpRenewalOrdinary",
+  "answer:sgEpRenewalExpiryDate",
+  "answer:sgEpRenewalSameEmployerRole",
+];
+
+export function isCompassApplicationInput(input: string) {
+  return compassApplicationInputs.includes(input);
+}
+
+export function clearCompassEvidence(draft: ProfileDraft): ProfileDraft {
+  if (!compassEvidenceInputs.some((input) => draft[input])) return draft;
+
+  const updated = { ...draft };
+  for (const input of compassEvidenceInputs) delete updated[input];
+  return updated;
+}
+
 const orderedInputs = Object.keys(questions);
 
 export function getRuleQuestionGroups(routes: readonly Route[]): QuestionGroup[] {
@@ -295,6 +371,7 @@ export function getRuleQuestionGroups(routes: readonly Route[]): QuestionGroup[]
       inputs.add("answer:ukSkilledAnnualPayGbp");
       inputs.add("answer:ukSkilledPayConfirmed");
     }
+    if (inputs.has("answer:sgEpDaysUntilExpiry")) inputs.add("answer:sgEpRenewalExpiryDate");
     const fields = orderedInputs.flatMap((input) => {
       if (!inputs.has(input) || seen.has(input)) return [];
       seen.add(input);
@@ -337,9 +414,10 @@ function QuestionControl({ id, question, language, value, onChange }: {
   onChange: (value: string) => void;
 }) {
   const helpId = question.help ? `${id}-help` : undefined;
-  const options = question.type === "choice" ? question.options : [
-    { value: "yes", label: copy.yes }, { value: "no", label: copy.no },
-  ];
+  const options = question.type === "choice" ? question.options : question.type === "yes-no" ? [
+    { value: "yes", label: question.yesLabel ?? copy.yes },
+    { value: "no", label: question.noLabel ?? copy.no },
+  ] : [];
 
   return (
     <div className="field">
@@ -351,6 +429,8 @@ function QuestionControl({ id, question, language, value, onChange }: {
       ) : question.type === "soc-code" ? (
         <input id={id} type="text" inputMode="numeric" maxLength={4}
           value={value} onChange={(event) => onChange(event.target.value)} aria-describedby={helpId} />
+      ) : question.type === "date" ? (
+        <input id={id} type="date" value={value} onChange={(event) => onChange(event.target.value)} aria-describedby={helpId} />
       ) : (
         <select id={id} value={value} onChange={(event) => onChange(event.target.value)} aria-describedby={helpId}>
           <option value="">{copy.unfinished[language]}</option>
@@ -393,6 +473,13 @@ export function RuleQuestions({ groups, language, draft, onChange, onResetUkSpon
                       <p className="field-help">{copy.ukSponsorContext[language]}</p>
                       <button className="text-button" type="button" onClick={onResetUkSponsor}>{copy.clearUkSponsor[language]}</button>
                     </>
+                  )}
+                  {section === "compass" && (
+                    <p className="field-help">
+                      {language === "en"
+                        ? "Use the employer’s confirmed C1–C6 points from MOM’s Self-Assessment Tool. Leave unknown scores blank. Reconfirm points and employer exemptions after a change to application details, assessment date or policy version. If the employer or role changes, clear your answers and enter the new evidence."
+                        : "请填写雇主通过新加坡人力部自评工具核实的 C1 至 C6 积分。未知请留空。申请信息、核对日期或规则版本变更后，请重新确认积分及雇主豁免。更换雇主或岗位时，请清除答案并填入新证据。"}
+                    </p>
                   )}
                   <div className="question-grid">
                     {fieldsInSection.map(({ id, input, question }) => (

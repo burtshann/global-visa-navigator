@@ -75,6 +75,14 @@ export const copy = {
     zh: "请使用本次申请的资料。如雇主、担保证明或计划递交日变更，请清除并重新确认这些答案。",
   },
   clearUkSponsor: { en: "Clear UK sponsor confirmations", zh: "清除英国担保确认" },
+  requiredStages: {
+    en: "Each stage is required.",
+    zh: "每个阶段的要求都须满足。",
+  },
+  stageUnavailable: {
+    en: "No published check covers this stage for your answers.",
+    zh: "目前没有适用于你所填情况的已发布阶段规则。",
+  },
   fullEligibility: { en: "Full eligibility", zh: "完整资格" },
   fullEligibilityUnverified: { en: "Full eligibility still needs review", zh: "完整资格仍待核实" },
   goalAligned: { en: "Matches your goal", zh: "符合你的目标" },

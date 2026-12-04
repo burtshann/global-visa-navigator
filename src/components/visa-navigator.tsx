@@ -13,6 +13,8 @@ import {
   readProfile, RuleQuestions, type ProfileDraft,
 } from "./profile-questions";
 
+import { clearUkSponsorConfirmations, ukAssessmentContext, updateProfileDraft } from "./uk-skilled-worker-draft";
+
 type CheckedPolicy = ReturnType<typeof evaluatePathway> & { policy: Policy };
 
 const priority: Record<Evaluation["status"], number> = {
@@ -136,6 +138,7 @@ export function VisaNavigator({ directory, initialAssessment }: {
 
   const resultsTitle = useRef<HTMLHeadingElement>(null);
   const assessmentRequest = useRef<AbortController | null>(null);
+  const lastUkContext = useRef(ukAssessmentContext(initialAssessment));
   const lastCompassVersion = useRef(compassVersion(initialAssessment));
   const { asOf, localDates } = assessment;
   const lastAvailableRoutes = assessmentRoutes(directory, assessment);
@@ -165,17 +168,26 @@ export function VisaNavigator({ directory, initialAssessment }: {
     document.documentElement.lang = nextLanguage === "zh" ? "zh-Hans" : "en";
   }
 
+  function invalidateCheckedProfile() {
+    assessmentRequest.current?.abort();
+    setCheckedProfile(null);
+    setFormMessage(null);
+  }
+
   function updateDraft(input: string, value: string) {
     const affectsCompass = isCompassApplicationInput(input);
-    if (assessmentRequest.current || affectsCompass) {
-      assessmentRequest.current?.abort();
-      setFormMessage(null);
+    if (assessmentRequest.current || input.startsWith("answer:ukSkilled") || affectsCompass) {
+      invalidateCheckedProfile();
     }
-    if (affectsCompass) setCheckedProfile(null);
     setDraft((previous) => {
-      const next = { ...previous, [input]: value };
-      return affectsCompass && value !== (previous[input] ?? "") ? clearCompassEvidence(next) : next;
+      const next = updateProfileDraft(previous, input, value);
+      return affectsCompass && next !== previous ? clearCompassEvidence(next) : next;
     });
+  }
+
+  function resetUkSponsorConfirmations() {
+    invalidateCheckedProfile();
+    setDraft(clearUkSponsorConfirmations);
   }
 
   async function checkProfile(event: FormEvent<HTMLFormElement>) {
@@ -192,13 +204,20 @@ export function VisaNavigator({ directory, initialAssessment }: {
       if (request.signal.aborted) return;
       if (current.availability !== "available") throw new Error("Policy refresh failed.");
       const currentQuestions = getRuleQuestionGroups(assessmentRoutes(directory, current));
+      const currentUkContext = ukAssessmentContext(current);
+      const last = lastUkContext.current;
+      const ukContextChanged = currentUkContext.date !== last.date ||
+        (currentUkContext.version !== undefined && last.version !== undefined && currentUkContext.version !== last.version);
+      lastUkContext.current = { ...currentUkContext, version: currentUkContext.version ?? last.version };
+
       const singaporeDate = current.localDates["sg-employment-pass"];
       const assessmentDayChanged = singaporeDate !== localDates["sg-employment-pass"];
       const currentCompassVersion = compassVersion(current);
       const compassVersionChanged = currentCompassVersion !== undefined && lastCompassVersion.current !== undefined
         && currentCompassVersion !== lastCompassVersion.current;
       if (currentCompassVersion !== undefined) lastCompassVersion.current = currentCompassVersion;
-      const currentDraft = assessmentDayChanged || compassVersionChanged ? clearCompassEvidence(draft) : draft;
+      const ukDraft = ukContextChanged ? clearUkSponsorConfirmations(draft) : draft;
+      const currentDraft = assessmentDayChanged || compassVersionChanged ? clearCompassEvidence(ukDraft) : ukDraft;
       setAssessment(current);
       setDraft(currentDraft);
       setCheckedProfile(prepareMatchingProfile(readProfile(currentDraft, currentQuestions), singaporeDate));
@@ -315,7 +334,7 @@ export function VisaNavigator({ directory, initialAssessment }: {
                   {categories.map(([category, label]) => <option key={category} value={category}>{label[language]}</option>)}
                 </select>
               </label>
-              <RuleQuestions groups={questions} language={language} draft={draft} onChange={updateDraft} />
+              <RuleQuestions groups={questions} language={language} draft={draft} onChange={updateDraft} onResetUkSponsor={resetUkSponsorConfirmations} />
               <div className="form-actions">
                 <button className="button button--primary" type="submit" disabled={formMessage === "checking"}>{t("check")} <span aria-hidden="true">→</span></button>
                 <button className="button button--outline" type="reset">{t("clear")}</button>

@@ -3,7 +3,7 @@ import { sgEpCompassCriteria } from "./sg-ep-compass";
 
 export const de2026MonthlyMeansEur = 1_091;
 
-function monthlyCents(value: unknown): number | undefined {
+function hundredths(value: unknown): number | undefined {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return undefined;
   const cents = Math.round(value * 100);
   return Number.isSafeInteger(cents) && Math.abs(cents / 100 - value) < 1e-9 ? cents : undefined;
@@ -24,8 +24,8 @@ export function prepareMatchingProfile(profile: Profile, singaporeDate?: string)
   answers.deRelevantYearsLast5 = inconsistentExperience ? undefined : lastFive;
   answers.deRelevantYearsLast7 = inconsistentExperience ? undefined : lastSeven;
 
-  const blocked = monthlyCents(answers.deBlockedEurMonthly);
-  const net = monthlyCents(answers.deContractNetEurMonthly);
+  const blocked = hundredths(answers.deBlockedEurMonthly);
+  const net = hundredths(answers.deContractNetEurMonthly);
   answers.deBlockedEurMonthly = blocked === undefined ? undefined : blocked / 100;
   answers.deCombinedMonthlyEur = undefined;
   if (net !== undefined) {
@@ -36,6 +36,29 @@ export function prepareMatchingProfile(profile: Profile, singaporeDate?: string)
     }
   }
 
+  answers.ukSkilledAge = wholeYears(answers.ukSkilledAge, 120);
+  const socCode = answers.ukSkilledSocCode;
+  answers.ukSkilledSocCode = typeof socCode === "string" && /^[0-9]{4}$/.test(socCode.trim())
+    ? socCode.trim()
+    : undefined;
+  const weeklyHours = hundredths(answers.ukSkilledWeeklyHours);
+  answers.ukSkilledWeeklyHours = weeklyHours && weeklyHours <= 16_800 ? weeklyHours : undefined;
+  const annualPence = hundredths(answers.ukSkilledAnnualPayGbp);
+  answers.ukSkilledCappedAnnualPayGbp = undefined;
+  answers.ukSkilledPayAtStandardHoursGbp = undefined;
+  answers.ukSkilledHourlyPayPence = undefined;
+
+  if (answers.ukSkilledPayConfirmed === true && annualPence !== undefined && answers.ukSkilledWeeklyHours) {
+    const annual = BigInt(annualPence);
+    const hours = BigInt(answers.ukSkilledWeeklyHours);
+    // Use integer minor units so one penny below a prorated threshold cannot pass.
+    const standardPence = Number(annual * BigInt(3_750) / hours);
+    const hourlyPence = Number(annual * BigInt(100) / (BigInt(52) * hours));
+    answers.ukSkilledCappedAnnualPayGbp = Number(annual * (hours < BigInt(4_800) ? hours : BigInt(4_800)) / hours) / 100;
+    if (Number.isSafeInteger(standardPence)) answers.ukSkilledPayAtStandardHoursGbp = standardPence / 100;
+    if (Number.isSafeInteger(hourlyPence)) answers.ukSkilledHourlyPayPence = hourlyPence;
+  }
+
   const expiryInput = answers.sgEpRenewalExpiryDate;
   const expiry = typeof expiryInput === "string" && isDate(expiryInput) ? expiryInput : undefined;
   answers.sgEpRenewalExpiryDate = expiry ? Number(expiry.replaceAll("-", "")) : undefined;
@@ -43,7 +66,7 @@ export function prepareMatchingProfile(profile: Profile, singaporeDate?: string)
   answers.sgEpDaysUntilExpiry = expiry && isDate(singaporeDate)
     ? (Date.parse(`${expiry}T00:00:00Z`) - Date.parse(`${singaporeDate}T00:00:00Z`)) / 86_400_000
     : undefined;
-  const fixedSalary = monthlyCents(answers.sgEpFixedMonthlySalarySgd);
+  const fixedSalary = hundredths(answers.sgEpFixedMonthlySalarySgd);
   answers.sgEpFixedMonthlySalarySgd = fixedSalary === undefined ? undefined : fixedSalary / 100;
   for (const { id, awards } of sgEpCompassCriteria) {
     if (!awards.some((award) => String(award) === answers[id])) answers[id] = undefined;

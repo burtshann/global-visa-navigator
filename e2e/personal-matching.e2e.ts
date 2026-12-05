@@ -14,6 +14,21 @@ async function checkProfile(page: Page) {
   return results;
 }
 
+const serverClock = ".next/e2e-assessment-clock";
+
+function sgEpAnswers(page: Page) {
+  return (name: string) => page.locator(`#question-sg-employment-pass-${name}`);
+}
+
+async function enterCompassForty(page: Page) {
+  const answer = sgEpAnswers(page);
+  await answer("sgEpCompassOverseasIct").selectOption("no");
+  await answer("sgEpCompassShortRole").selectOption("no");
+  for (const [index, points] of ["0", "20", "10", "10", "0", "0"].entries()) {
+    await answer(`sgEpCompassC${index + 1}`).selectOption(points);
+  }
+}
+
 test("keeps a directory-only pathway out of the personal results for the same goal", async ({ page }) => {
   await openEnglish(page);
   await page.getByLabel("Main goal").selectOption("post-study");
@@ -125,21 +140,52 @@ test("does not transmit profile inputs or retain them after reloading", async ({
   expect(requests.some((request) => request.includes(marker))).toBe(false);
 });
 
+const ukSponsorFields = [
+  "ukSkilledJobCos", "ukSkilledSponsorRated", "ukSkilledCosIssueInWindow",
+  "ukSkilledCosStartInWindow", "ukSkilledCosUsable", "ukSkilledAtasBasis",
+  "ukSkilledStandardOption", "ukSkilledPayConfirmed",
+];
+
+function ukAnswers(page: Page) {
+  return (name: string) => page.locator(`#question-uk-skilled-worker-${name}`);
+}
+
+async function enterUkJob(page: Page, hours = "37.5", pay = "54700") {
+  const answer = ukAnswers(page);
+  await page.getByLabel("Main goal").selectOption("skilled-work");
+  await answer("ukSkilledWorkerInitial").selectOption("yes");
+  await answer("ukSkilledAge").fill("30");
+  await answer("ukSkilledEnglishBasis").selectOption("selt-b2");
+  await answer("ukSkilledSocCode").fill("2134");
+  await answer("ukSkilledWeeklyHours").fill(hours);
+  await answer("ukSkilledAnnualPayGbp").fill(pay);
+}
+
+async function confirmUkCoS(page: Page, confirmPay = true) {
+  const answer = ukAnswers(page);
+  for (const field of ukSponsorFields.slice(0, 5)) await answer(field).selectOption("yes");
+  await answer("ukSkilledAtasBasis").selectOption("not-required");
+  await answer("ukSkilledStandardOption").selectOption("yes");
+  if (confirmPay) await answer("ukSkilledPayConfirmed").selectOption("yes");
+}
+
+async function expectUkEvidenceCleared(page: Page) {
+  for (const field of ukSponsorFields) await expect(ukAnswers(page)(field)).toHaveValue("");
+}
+
 test("checks Skilled Worker evidence and keeps full UK eligibility pending", async ({ page }) => {
   await openEnglish(page);
-  await page.getByLabel("Main goal").selectOption("skilled-work");
-  const answer = (name: string) => page.locator(`#question-uk-skilled-worker-${name}`);
-  await answer("ukSkilledWorkerInitial").selectOption("yes");
+  await enterUkJob(page);
+  const answer = ukAnswers(page);
   await answer("ukSkilledApplyingFromAbroad").selectOption("yes");
   await answer("ukSkilledAge").fill("18");
   await answer("ukSkilledJobCos").selectOption("no");
-  await answer("ukSkilledSponsorRated").selectOption("yes");
 
   const results = await checkProfile(page);
   const skilledWorker = results.locator('[data-route-id="uk-skilled-worker"]');
   await expect(skilledWorker.getByText("Gaps in checked requirements", { exact: true })).toBeVisible();
   await expect(skilledWorker.getByText("Information still needed", { exact: true })).toBeVisible();
-  await answer("ukSkilledJobCos").selectOption("yes");
+  await confirmUkCoS(page);
   await answer("ukSkilledEnglishBasis").selectOption("other-verified-evidence");
   await checkProfile(page);
   await expect(skilledWorker.getByText("More information needed", { exact: true })).toBeVisible();
@@ -154,14 +200,176 @@ test("checks Skilled Worker evidence and keeps full UK eligibility pending", asy
   await expect(skilledWorker.getByText("All checked conditions met", { exact: true })).toBeVisible();
 
   await answer("ukSkilledApplyingFromAbroad").selectOption("no");
-  await answer("ukSkilledUsingAfghanNationality").selectOption("");
+  await expect(answer("ukSkilledUsingAfghanNationality")).toHaveCount(0);
+  await expectUkEvidenceCleared(page);
+  await answer("ukSkilledCurrentPermission").selectOption("graduate");
+  await answer("ukSkilledSwitchStatus").selectOption("clear");
+  await checkProfile(page);
+  await expect(skilledWorker.getByText("More information needed", { exact: true })).toBeVisible();
+
+  await confirmUkCoS(page);
   await checkProfile(page);
   await expect(skilledWorker.getByText("All checked conditions met", { exact: true })).toBeVisible();
   await expect(skilledWorker.getByText("Full eligibility still needs review", { exact: true })).toBeVisible();
 });
 
-test("refreshes the Singapore rule after local midnight without reloading or sending answers", async ({ page }) => {
+test("checks the prorated UK going rate only after the sponsor confirms the Table 1 evidence", async ({ page }) => {
+  await openEnglish(page);
+  await enterUkJob(page, "40", "58346.66");
+  const answer = ukAnswers(page);
+  await answer("ukSkilledApplyingFromAbroad").selectOption("no");
+  await answer("ukSkilledCurrentPermission").selectOption("graduate");
+  await answer("ukSkilledSwitchStatus").selectOption("clear");
+  await confirmUkCoS(page, false);
+
+  const results = await checkProfile(page);
+  const worker = results.locator('[data-route-id="uk-skilled-worker"]');
+  await expect(worker.getByText("More information needed", { exact: true })).toBeVisible();
+
+  await answer("ukSkilledPayConfirmed").selectOption("yes");
+  await checkProfile(page);
+  await expect(worker.getByText("A checked requirement is unmet", { exact: true })).toBeVisible();
+  await expect(worker.getByText(/54,700 GBP per year at 37.5 hours/)).toBeVisible();
+
+  await answer("ukSkilledAnnualPayGbp").fill("58346.67");
+  await expectUkEvidenceCleared(page);
+  await confirmUkCoS(page);
+  await checkProfile(page);
+  await expect(worker.getByText("All checked conditions met", { exact: true })).toBeVisible();
+  await expect(worker.getByText("Full eligibility still needs review", { exact: true })).toBeVisible();
+
+  await answer("ukSkilledSocCode").fill("6135");
+  await expectUkEvidenceCleared(page);
+  await confirmUkCoS(page);
+  await checkProfile(page);
+  await expect(worker.getByText("More information needed", { exact: true })).toBeVisible();
+  await expect(worker.getByText("Minimum for these answers", { exact: true })).toHaveCount(0);
+});
+
+test("reports UK general gaps ahead of unresolved salary coverage", async ({ page }) => {
+  await openEnglish(page);
+  await page.getByLabel("Main goal").selectOption("skilled-work");
+  const answer = ukAnswers(page);
+  await answer("ukSkilledWorkerInitial").selectOption("yes");
+  await answer("ukSkilledApplyingFromAbroad").selectOption("yes");
+  await answer("ukSkilledUsingAfghanNationality").selectOption("yes");
+  await answer("ukSkilledAge").fill("17");
+  await answer("ukSkilledJobCos").selectOption("no");
+  await answer("ukSkilledCosUsable").selectOption("no");
+  const results = await checkProfile(page);
+  const worker = results.locator('[data-route-id="uk-skilled-worker"]');
+  const first = results.locator(".match-card").first();
+
+  for (const option of ["", "no"]) {
+    if (option) {
+      await answer("ukSkilledStandardOption").selectOption(option);
+      await checkProfile(page);
+    }
+    await expect(worker.getByText("A checked requirement is unmet", { exact: true })).toBeVisible();
+    await expect(worker.getByText(/using Afghan nationality are refused/)).toBeVisible();
+    await expect(worker.getByText("At least 18 years old on the application date")).toBeVisible();
+    await expect(worker.getByText("The CoS remains usable for this application")).toBeVisible();
+    await expect(worker.getByText("Minimum for these answers", { exact: true })).toHaveCount(0);
+    await expect(first).toHaveAttribute("data-route-id", "sg-employment-pass");
+  }
+});
+
+test("checks in-country permission and requires fresh evidence when switching to entry clearance", async ({ page }) => {
+  await openEnglish(page);
+  await enterUkJob(page);
+  const answer = ukAnswers(page);
+  await answer("ukSkilledApplyingFromAbroad").selectOption("no");
+  await confirmUkCoS(page);
+  const results = await checkProfile(page);
+  const worker = results.locator('[data-route-id="uk-skilled-worker"]');
+  const pending = worker.getByText("More information needed", { exact: true });
+  const passed = worker.getByText("All checked conditions met", { exact: true });
+  await expect(pending).toBeVisible();
+
+  await answer("ukSkilledCurrentPermission").selectOption("visitor");
+  await checkProfile(page);
+  await expect(worker.getByText("A checked requirement is unmet", { exact: true })).toBeVisible();
+  await expect(worker.getByText(/you need to leave the UK and apply from abroad/)).toBeVisible();
+
+  await answer("ukSkilledCurrentPermission").selectOption("student");
+  await answer("ukSkilledSwitchStatus").selectOption("clear");
+  await confirmUkCoS(page);
+  await checkProfile(page);
+  await expect(pending).toBeVisible();
+  await expect(worker.getByText("Student switch meets one of the course or sponsored start-date conditions")).toBeVisible();
+
+  await answer("ukSkilledStudentSwitchBasis").selectOption("degree-start");
+  await checkProfile(page);
+  await expect(passed).toBeVisible();
+
+  await answer("ukSkilledApplyingFromAbroad").selectOption("yes");
+  await answer("ukSkilledUsingAfghanNationality").selectOption("no");
+  await expect(answer("ukSkilledCurrentPermission")).toHaveCount(0);
+  await expectUkEvidenceCleared(page);
+  await checkProfile(page);
+  await expect(pending).toBeVisible();
+
+  await confirmUkCoS(page);
+  await checkProfile(page);
+  await expect(passed).toBeVisible();
+});
+
+test("keeps UK sponsor evidence across a same-context retry and clears it after rule changes", async ({ page }) => {
   const serverClock = ".next/e2e-assessment-clock";
+  try {
+    await writeFile(serverClock, "2026-11-27T23:59:00Z");
+    await openEnglish(page);
+    await enterUkJob(page);
+    const answer = ukAnswers(page);
+    await answer("ukSkilledApplyingFromAbroad").selectOption("yes");
+    await answer("ukSkilledUsingAfghanNationality").selectOption("no");
+    await confirmUkCoS(page);
+    const results = await checkProfile(page);
+    const worker = results.locator('[data-route-id="uk-skilled-worker"]');
+    const passed = worker.getByText("All checked conditions met", { exact: true });
+    const pending = worker.getByText("More information needed", { exact: true });
+    await expect(passed).toBeVisible();
+
+    await page.route("**/api/assessment", (route) => route.fulfill({ status: 503 }));
+    await page.getByRole("button", { name: "Check published rules" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Current rules could not be loaded" })).toBeVisible();
+    await expect(answer("ukSkilledCosUsable")).toHaveValue("yes");
+    await page.unroute("**/api/assessment");
+    await checkProfile(page);
+    await expect(passed).toBeVisible();
+
+    await writeFile(serverClock, "2026-11-28T00:01:00Z");
+    await checkProfile(page);
+    await expect(worker.locator("time")).toHaveText("2026-11-28");
+    await expectUkEvidenceCleared(page);
+    await expect(answer("ukSkilledSocCode")).toHaveValue("2134");
+    await expect(pending).toBeVisible();
+
+    await confirmUkCoS(page);
+    await checkProfile(page);
+    await expect(passed).toBeVisible();
+
+    await page.route("**/api/assessment", async (route) => {
+      const live = await route.fetch();
+      const metadata = await live.json();
+      const ukPolicy = metadata.policies["uk-skilled-worker"].policy;
+      ukPolicy.version += ".test-update";
+      await route.fulfill({ response: live, json: metadata });
+    });
+    await checkProfile(page);
+    await expectUkEvidenceCleared(page);
+    await expect(pending).toBeVisible();
+
+    await confirmUkCoS(page);
+    await page.getByRole("button", { name: "Clear UK sponsor confirmations" }).click();
+    await expectUkEvidenceCleared(page);
+    await expect(answer("ukSkilledAnnualPayGbp")).toHaveValue("54700");
+  } finally {
+    await rm(serverClock, { force: true });
+  }
+});
+
+test("refreshes the Singapore rule after local midnight without reloading or sending answers", async ({ page }) => {
   try {
     await writeFile(serverClock, "2026-12-31T15:59:00Z");
     await openEnglish(page);
@@ -172,11 +380,13 @@ test("refreshes the Singapore rule after local midnight without reloading or sen
     await answer("sgEpAge").fill("30");
     await answer("sgEpFinancialSector").selectOption("no");
     await answer("sgEpFixedMonthlySalarySgd").fill("7300");
+    await enterCompassForty(page);
     const results = await checkProfile(page);
     const employmentPass = results.locator('[data-route-id="sg-employment-pass"]');
     await expect(employmentPass.locator("time")).toHaveText("2026-12-31");
     await expect(employmentPass.getByText(/7,223/)).toBeVisible();
-    await expect(employmentPass.getByText("All checked conditions met", { exact: true })).toBeVisible();
+    const compass = employmentPass.locator('[data-policy-id="sg-ep-stage-2-compass"]');
+    await expect(compass.getByText("All checked conditions met", { exact: true })).toBeVisible();
 
     await writeFile(serverClock, "2026-12-31T16:01:00Z");
     const metadata = page.waitForResponse((response) => response.url().endsWith("/api/assessment"));
@@ -189,6 +399,73 @@ test("refreshes the Singapore rule after local midnight without reloading or sen
     await expect(employmentPass.getByText(/7,750/)).toBeVisible();
     await expect(employmentPass.getByText("A checked requirement is unmet", { exact: true })).toBeVisible();
     await expect(answer("sgEpFixedMonthlySalarySgd")).toHaveValue("7300");
+    await expect(answer("sgEpCompassC2")).toHaveValue("");
+    await expect(answer("sgEpCompassShortRole")).toHaveValue("");
+    await expect(compass.getByText("More information needed", { exact: true })).toBeVisible();
+  } finally {
+    await rm(serverClock, { force: true });
+  }
+});
+
+test("keeps UK and Singapore evidence separate in the same profile and ranks the current checks", async ({ page }) => {
+  try {
+    await writeFile(serverClock, "2026-12-31T15:59:00Z");
+    await openEnglish(page);
+    await enterUkJob(page);
+    const uk = ukAnswers(page);
+    await uk("ukSkilledApplyingFromAbroad").selectOption("yes");
+    await uk("ukSkilledUsingAfghanNationality").selectOption("no");
+    await confirmUkCoS(page);
+
+    const sg = sgEpAnswers(page);
+    await sg("sgEpInitialApplication").selectOption("yes");
+    await sg("sgEpSingaporeJobOffer").selectOption("yes");
+    await sg("sgEpAge").fill("30");
+    await sg("sgEpFinancialSector").selectOption("no");
+    await sg("sgEpFixedMonthlySalarySgd").fill("10000");
+    await enterCompassForty(page);
+
+    const results = await checkProfile(page);
+    const first = results.locator(".match-card").first();
+    const worker = results.locator('[data-route-id="uk-skilled-worker"]');
+    const employmentPass = results.locator('[data-route-id="sg-employment-pass"]');
+    const compass = employmentPass.locator('[data-policy-id="sg-ep-stage-2-compass"]');
+    const passed = "All checked conditions met";
+    const pending = "More information needed";
+    await expect(worker.getByText(passed, { exact: true })).toBeVisible();
+    await expect(employmentPass.getByText(passed, { exact: true })).toHaveCount(2);
+    for (const pathway of [worker, employmentPass]) {
+      await expect(pathway.getByText("Full eligibility still needs review", { exact: true })).toBeVisible();
+    }
+
+    await writeFile(serverClock, "2026-12-31T16:01:00Z");
+    await checkProfile(page);
+    await expect(first).toHaveAttribute("data-route-id", "uk-skilled-worker");
+    await expect(employmentPass.locator("time")).toHaveText("2027-01-01");
+    await expect(worker.locator("time")).toHaveText("2026-12-31");
+    await expect(sg("sgEpCompassC2")).toHaveValue("");
+    await expect(compass.getByText(pending, { exact: true })).toBeVisible();
+    await expect(uk("ukSkilledPayConfirmed")).toHaveValue("yes");
+    await expect(worker.getByText(passed, { exact: true })).toBeVisible();
+
+    await enterCompassForty(page);
+    await uk("ukSkilledAnnualPayGbp").fill("55000");
+    await expectUkEvidenceCleared(page);
+    await expect(sg("sgEpCompassC2")).toHaveValue("20");
+    await confirmUkCoS(page);
+    await checkProfile(page);
+    await expect(worker.getByText(passed, { exact: true })).toBeVisible();
+
+    await writeFile(serverClock, "2027-01-01T00:01:00Z");
+    await checkProfile(page);
+    await expect(first).toHaveAttribute("data-route-id", "sg-employment-pass");
+    await expect(worker.locator("time")).toHaveText("2027-01-01");
+    await expect(employmentPass.locator("time")).toHaveText("2027-01-01");
+    await expectUkEvidenceCleared(page);
+    await expect(uk("ukSkilledAnnualPayGbp")).toHaveValue("55000");
+    await expect(worker.getByText(pending, { exact: true })).toBeVisible();
+    await expect(sg("sgEpCompassC2")).toHaveValue("20");
+    await expect(employmentPass.getByText(passed, { exact: true })).toHaveCount(2);
   } finally {
     await rm(serverClock, { force: true });
   }
@@ -296,7 +573,8 @@ test.describe("mobile viewport", () => {
     await answer("sgEpFixedMonthlySalarySgd").fill("7981.99");
     const results = await checkProfile(page);
     const employmentPass = results.locator('[data-route-id="sg-employment-pass"]');
-    await expect(employmentPass.getByText("More information needed", { exact: true })).toBeVisible();
+    const newApplication = employmentPass.locator('[data-policy-id="sg-ep-stage-1-2025"]');
+    await expect(newApplication.getByText("More information needed", { exact: true })).toBeVisible();
     await expect(employmentPass.getByText("Minimum for these answers", { exact: true })).toHaveCount(0);
 
     await answer("sgEpFinancialSector").selectOption("yes");
@@ -316,6 +594,10 @@ async function openCanadianProfile(page: Page) {
   await page.setViewportSize({ width: 390, height: 844 });
   await openEnglish(page);
   await page.getByLabel("Main goal").selectOption("skilled-migration");
+  return enterCanadianEvidence(page);
+}
+
+async function enterCanadianEvidence(page: Page) {
   const answer = (name: string) => page.locator(`#question-ca-express-entry-caFsw${name}`);
   for (const field of ["OutsideQuebec", "FirstTest", "PrimaryWork", "FundsDocumentable"]) {
     await answer(field).selectOption("yes");
@@ -441,4 +723,370 @@ test("credits a Canadian primary work year while the total is blank", async ({ p
   await checkProfile(page);
   await expect(score).toHaveText("70");
   await expect(possible).toHaveText("70");
+});
+
+test("checks three countries in one private draft across their local dates and a policy outage", async ({ page }) => {
+  test.setTimeout(60_000);
+  const privateFunds = "15263.17";
+  const requests: string[] = [];
+  page.on("request", (request) => requests.push(`${request.url()} ${request.postData() ?? ""}`));
+  await page.setViewportSize({ width: 390, height: 844 });
+  try {
+    await writeFile(serverClock, "2026-12-31T15:59:00Z");
+    await openEnglish(page);
+    await enterUkJob(page);
+    const uk = ukAnswers(page);
+    await uk("ukSkilledApplyingFromAbroad").selectOption("yes");
+    await uk("ukSkilledUsingAfghanNationality").selectOption("no");
+    await confirmUkCoS(page);
+
+    const sg = sgEpAnswers(page);
+    await sg("sgEpInitialApplication").selectOption("yes");
+    await sg("sgEpSingaporeJobOffer").selectOption("yes");
+    await sg("sgEpAge").fill("30");
+    await sg("sgEpFinancialSector").selectOption("no");
+    await sg("sgEpFixedMonthlySalarySgd").fill("10000");
+    await enterCompassForty(page);
+
+    const ca = await enterCanadianEvidence(page);
+    await ca("FundsCad").fill(privateFunds);
+    await page.getByLabel("Main goal").selectOption("");
+    const results = await checkProfile(page);
+    const worker = results.locator('[data-route-id="uk-skilled-worker"]');
+    const pass = results.locator('[data-route-id="sg-employment-pass"]');
+    const expressEntry = results.locator('[data-route-id="ca-express-entry"]');
+    const rank = results.locator(".match-card");
+    const met = "All checked conditions met";
+    const pending = "More information needed";
+    for (const pathway of [worker, pass, expressEntry]) {
+      await expect(pathway.getByText("Full eligibility still needs review", { exact: true })).toBeVisible();
+    }
+    await expect(worker.getByText(met, { exact: true })).toBeVisible();
+    await expect(pass.getByText(met, { exact: true })).toHaveCount(2);
+    await expect(expressEntry.getByText(met, { exact: true })).toBeVisible();
+    await expect(expressEntry.getByText("Invitation not verified", { exact: true })).toBeVisible();
+
+    await page.route("**/api/assessment", (route) => route.fulfill({ status: 503 }));
+    await page.getByRole("button", { name: "Check published rules" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Current rules could not be loaded" })).toBeVisible();
+    await expect(results).toHaveCount(0);
+    await expect(uk("ukSkilledPayConfirmed")).toHaveValue("yes");
+    await expect(sg("sgEpCompassC2")).toHaveValue("20");
+    await expect(ca("FundsCad")).toHaveValue(privateFunds);
+    await page.unroute("**/api/assessment");
+    await checkProfile(page);
+    await expect(pass.getByText(met, { exact: true })).toHaveCount(2);
+
+    await writeFile(serverClock, "2026-12-31T16:01:00Z");
+    await checkProfile(page);
+    await expect(pass.locator("time")).toHaveText("2027-01-01");
+    await expect(pass.locator('[data-policy-id="sg-ep-stage-2-compass"]').getByText(pending, { exact: true })).toBeVisible();
+    await expect(sg("sgEpCompassC2")).toHaveValue("");
+    await expect(uk("ukSkilledPayConfirmed")).toHaveValue("yes");
+    await expect(expressEntry.locator("time")).toHaveText("2026-12-31");
+    await expect(rank.nth(0)).toHaveAttribute("data-route-id", "ca-express-entry");
+    await expect(rank.nth(1)).toHaveAttribute("data-route-id", "uk-skilled-worker");
+    await enterCompassForty(page);
+
+    await writeFile(serverClock, "2027-01-01T00:01:00Z");
+    await checkProfile(page);
+    await expect(worker.locator("time")).toHaveText("2027-01-01");
+    await expectUkEvidenceCleared(page);
+    await expect(sg("sgEpCompassC2")).toHaveValue("20");
+    await expect(expressEntry.locator("time")).toHaveText("2026-12-31");
+    await expect(rank.nth(1)).toHaveAttribute("data-route-id", "sg-employment-pass");
+
+    await writeFile(serverClock, "2027-01-01T05:01:00Z");
+    await checkProfile(page);
+    await expect(expressEntry.locator("time")).toHaveText("2027-01-01");
+    await expect(ca("FundsCad")).toHaveValue(privateFunds);
+    await expect(expressEntry.getByText(met, { exact: true })).toBeVisible();
+    await ca("Listening").fill("7");
+    await checkProfile(page);
+    await expect(rank.first()).toHaveAttribute("data-route-id", "sg-employment-pass");
+    await expect(expressEntry.getByText("A checked requirement is unmet", { exact: true })).toBeVisible();
+    await expect(pass.getByText(met, { exact: true })).toHaveCount(2);
+
+    await page.getByRole("button", { name: "简体中文", exact: true }).click();
+    const chineseResult = page.getByRole("region", { name: "你的路径核对结果" })
+      .locator('[data-route-id="ca-express-entry"]');
+    await expect(chineseResult.getByText("未核实是否收到邀请", { exact: true })).toBeVisible();
+    await expect(chineseResult.getByText("完整资格仍待核实", { exact: true })).toBeVisible();
+    expect(requests.some((request) => request.includes(privateFunds))).toBe(false);
+    expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(privateFunds);
+  } finally {
+    await rm(serverClock, { force: true });
+  }
+});
+
+test("checks a Singapore renewal and unknown COMPASS points in both languages on mobile", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  try {
+    await writeFile(serverClock, "2027-12-01T12:00:00Z");
+    await openEnglish(page);
+    await page.getByLabel("Main goal").selectOption("skilled-work");
+    const answer = (name: string) => page.locator(`#question-sg-employment-pass-${name}`);
+    await answer("sgEpInitialApplication").selectOption("no");
+    await answer("sgEpRenewalOrdinary").selectOption("yes");
+    await expect(answer("sgEpSingaporeJobOffer")).toHaveCount(0);
+    await answer("sgEpRenewalExpiryDate").fill("2028-01-01");
+    await answer("sgEpRenewalSameEmployerRole").selectOption("yes");
+    await answer("sgEpAge").fill("30");
+    await answer("sgEpFinancialSector").selectOption("yes");
+    await answer("sgEpFixedMonthlySalarySgd").fill("8540.99");
+    await answer("sgEpCompassOverseasIct").selectOption("no");
+    await answer("sgEpCompassShortRole").selectOption("no");
+    await answer("sgEpCompassC1").selectOption("20");
+    await answer("sgEpCompassC2").selectOption("10");
+
+    const results = await checkProfile(page);
+    const pathway = results.locator('[data-route-id="sg-employment-pass"]');
+    const renewal = pathway.locator('[data-policy-id="sg-ep-stage-1-renewal"]');
+    const compass = pathway.locator('[data-policy-id="sg-ep-stage-2-compass"]');
+    await expect(renewal.getByText(/8,541/)).toBeVisible();
+    await expect(renewal.getByText("A checked requirement is unmet", { exact: true })).toBeVisible();
+    await expect(compass.getByText("More information needed", { exact: true })).toBeVisible();
+
+    await answer("sgEpRenewalExpiryDate").fill("2027-12-31");
+    await expect(answer("sgEpCompassC1")).toHaveValue("");
+    await answer("sgEpCompassC1").selectOption("20");
+    await answer("sgEpCompassC2").selectOption("10");
+    await answer("sgEpCompassC3").selectOption("10");
+    await answer("sgEpCompassC4").selectOption("0");
+    await answer("sgEpCompassC5").selectOption("0");
+    await answer("sgEpCompassC6").selectOption("0");
+    await checkProfile(page);
+    await expect(renewal.getByText(/7,982/)).toBeVisible();
+    await expect(compass.getByText("All checked conditions met", { exact: true })).toBeVisible();
+    await expect(pathway.getByText("Full eligibility still needs review", { exact: true })).toBeVisible();
+
+    await page.getByRole("button", { name: "简体中文" }).click();
+    await expect(page.getByLabel("现有就业准证到期日")).toHaveValue("2027-12-31");
+    const chinesePathway = page.getByRole("region", { name: "你的路径核对结果" }).locator('[data-route-id="sg-employment-pass"]');
+    await expect(chinesePathway.getByRole("heading", { name: "COMPASS 积分或豁免核对" })).toBeVisible();
+    await expect(chinesePathway.getByText("完整资格仍待核实", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  } finally {
+    await rm(serverClock, { force: true });
+  }
+});
+
+test("stops a renewal on its expiry date at Singapore midnight", async ({ page }) => {
+  try {
+    await writeFile(serverClock, "2026-12-01T15:59:00Z");
+    await openEnglish(page);
+    await page.getByLabel("Main goal").selectOption("skilled-work");
+    const answer = sgEpAnswers(page);
+    await answer("sgEpInitialApplication").selectOption("no");
+    await answer("sgEpRenewalOrdinary").selectOption("yes");
+    await answer("sgEpRenewalExpiryDate").fill("2026-12-02");
+    await answer("sgEpRenewalSameEmployerRole").selectOption("yes");
+    await answer("sgEpAge").fill("30");
+    await answer("sgEpFinancialSector").selectOption("no");
+    await answer("sgEpFixedMonthlySalarySgd").fill("22500");
+    const results = await checkProfile(page);
+    const pathway = results.locator('[data-route-id="sg-employment-pass"]');
+    const salary = pathway.locator('[data-policy-id="sg-ep-stage-1-renewal"]');
+    const compass = pathway.locator('[data-policy-id="sg-ep-stage-2-compass"]');
+    await expect(pathway.getByText("All checked conditions met", { exact: true })).toHaveCount(2);
+
+    await writeFile(serverClock, "2026-12-01T16:01:00Z");
+    await checkProfile(page);
+    await expect(pathway.locator("time")).toHaveText("2026-12-02");
+    await expect(salary.getByText("A checked requirement is unmet", { exact: true })).toBeVisible();
+    await expect(salary.getByText(/ask your employer to apply for a new pass/)).toBeVisible();
+    await expect(compass.getByText("These checks do not apply", { exact: true })).toBeVisible();
+    await expect(pathway.getByText("All checked conditions met", { exact: true })).toHaveCount(0);
+    await expect(results.locator(".match-card").first()).toHaveAttribute("data-route-id", "uk-skilled-worker");
+  } finally {
+    await rm(serverClock, { force: true });
+  }
+});
+
+test("ranks required EP stages together and shows missing coverage after withdrawal", async ({ page }) => {
+  await openEnglish(page);
+  await page.getByLabel("Main goal").selectOption("skilled-work");
+  const answer = sgEpAnswers(page);
+  await answer("sgEpInitialApplication").selectOption("yes");
+  await answer("sgEpSingaporeJobOffer").selectOption("yes");
+  await answer("sgEpAge").fill("30");
+  await answer("sgEpFinancialSector").selectOption("no");
+  await answer("sgEpFixedMonthlySalarySgd").fill("5000");
+  await enterCompassForty(page);
+
+  const results = await checkProfile(page);
+  const firstMatch = results.locator(".match-card").first();
+  const pathway = results.locator('[data-route-id="sg-employment-pass"]');
+  const salary = pathway.locator('[data-policy-id="sg-ep-stage-1-2025"]');
+  const compass = pathway.locator('[data-policy-id="sg-ep-stage-2-compass"]');
+  await expect(pathway.locator("[data-policy-id]").first()).toHaveAttribute("data-policy-id", "sg-ep-stage-1-2025");
+  await expect(salary.getByText("A checked requirement is unmet", { exact: true })).toBeVisible();
+  await expect(compass.getByText("All checked conditions met", { exact: true })).toBeVisible();
+  await expect(firstMatch).toHaveAttribute("data-route-id", "uk-skilled-worker");
+
+  await answer("sgEpFixedMonthlySalarySgd").fill("");
+  await expect(answer("sgEpCompassC2")).toHaveValue("");
+  await answer("sgEpCompassOverseasIct").selectOption("yes");
+  await checkProfile(page);
+  await expect(salary.getByText("More information needed", { exact: true })).toBeVisible();
+  await expect(compass.getByText("All checked conditions met", { exact: true })).toBeVisible();
+  await expect(firstMatch).toHaveAttribute("data-route-id", "uk-skilled-worker");
+
+  await answer("sgEpFixedMonthlySalarySgd").fill("8000");
+  await expect(answer("sgEpCompassOverseasIct")).toHaveValue("");
+  await enterCompassForty(page);
+  await checkProfile(page);
+  await expect(pathway.getByText("All checked conditions met", { exact: true })).toHaveCount(2);
+  await expect(firstMatch).toHaveAttribute("data-route-id", "sg-employment-pass");
+
+  for (const [withdrawn, missing] of [["sg-ep-stage-1-2025", "qualifying-salary"], ["sg-ep-stage-2-compass", "compass"]]) {
+    await page.route("**/api/assessment", async (route) => {
+      const live = await route.fetch();
+      const metadata = await live.json();
+      const epPolicies = metadata.policies["sg-employment-pass"].policies as { id: string }[];
+      metadata.policies["sg-employment-pass"].policies = epPolicies.filter(({ id }) => id !== withdrawn);
+      await route.fulfill({ response: live, json: metadata });
+    });
+    await checkProfile(page);
+    await expect(pathway.locator(`[data-stage-id="${missing}"]`).getByText(/No published check covers this stage/)).toBeVisible();
+    await expect(firstMatch).toHaveAttribute("data-route-id", "uk-skilled-worker");
+    await page.unroute("**/api/assessment");
+  }
+
+  await checkProfile(page);
+  await expect(answer("sgEpCompassC2")).toHaveValue("20");
+  await page.route("**/api/assessment", (route) => route.fulfill({ status: 503 }));
+  await page.getByRole("button", { name: "Check published rules" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Current rules could not be loaded" })).toBeVisible();
+  await expect(answer("sgEpCompassC2")).toHaveValue("20");
+  await page.unroute("**/api/assessment");
+
+  await checkProfile(page);
+  await expect(answer("sgEpCompassC2")).toHaveValue("20");
+  await expect(pathway.getByText("All checked conditions met", { exact: true })).toHaveCount(2);
+
+  await page.route("**/api/assessment", async (route) => {
+    const live = await route.fetch();
+    const metadata = await live.json();
+    const epPolicies = metadata.policies["sg-employment-pass"].policies as { id: string; version: string }[];
+    metadata.policies["sg-employment-pass"].policies = epPolicies.map((policy) =>
+      policy.id === "sg-ep-stage-2-compass" ? { ...policy, version: policy.version + ".test-update" } : policy,
+    );
+    await route.fulfill({ response: live, json: metadata });
+  });
+  await checkProfile(page);
+  await expect(answer("sgEpCompassC2")).toHaveValue("");
+  await expect(compass.getByText("More information needed", { exact: true })).toBeVisible();
+});
+
+test("requires new COMPASS confirmations when the C1 expiry edition or application type changes", async ({ page }) => {
+  try {
+    await writeFile(serverClock, "2027-03-01T12:00:00Z");
+    await openEnglish(page);
+    await page.getByLabel("Main goal").selectOption("skilled-work");
+    const answer = sgEpAnswers(page);
+    await answer("sgEpInitialApplication").selectOption("no");
+    await answer("sgEpRenewalOrdinary").selectOption("yes");
+    await answer("sgEpRenewalExpiryDate").fill("2027-06-30");
+    await answer("sgEpRenewalSameEmployerRole").selectOption("yes");
+    await answer("sgEpAge").fill("30");
+    await answer("sgEpFinancialSector").selectOption("no");
+    await answer("sgEpFixedMonthlySalarySgd").fill("10000");
+    await enterCompassForty(page);
+    const results = await checkProfile(page);
+    const compass = results.locator('[data-policy-id="sg-ep-stage-2-compass"]');
+    await expect(compass.getByText("All checked conditions met", { exact: true })).toBeVisible();
+
+    await answer("sgEpRenewalExpiryDate").fill("2027-07-01");
+    await expect(answer("sgEpCompassC2")).toHaveValue("");
+    await expect(answer("sgEpCompassC3")).toHaveValue("");
+    await checkProfile(page);
+    await expect(compass.getByText("More information needed", { exact: true })).toBeVisible();
+
+    await answer("sgEpCompassC1").selectOption("20");
+    await answer("sgEpCompassShortRole").selectOption("yes");
+    await answer("sgEpInitialApplication").selectOption("yes");
+    await answer("sgEpSingaporeJobOffer").selectOption("yes");
+    await expect(answer("sgEpCompassC1")).toHaveValue("");
+    await expect(answer("sgEpCompassShortRole")).toHaveValue("");
+    await checkProfile(page);
+    await expect(compass.getByText("More information needed", { exact: true })).toBeVisible();
+  } finally {
+    await rm(serverClock, { force: true });
+  }
+});
+
+test("requires the ordinary pass type for the 180-day renewal window", async ({ page }) => {
+  await openEnglish(page);
+  await page.getByLabel("Main goal").selectOption("skilled-work");
+  const answer = sgEpAnswers(page);
+  await answer("sgEpInitialApplication").selectOption("no");
+  await answer("sgEpRenewalExpiryDate").fill("2027-03-31");
+  await answer("sgEpRenewalSameEmployerRole").selectOption("yes");
+  await answer("sgEpAge").fill("30");
+  await answer("sgEpFinancialSector").selectOption("no");
+  await answer("sgEpFixedMonthlySalarySgd").fill("22500");
+
+  const type = page.getByLabel("Which type of Employment Pass do you currently hold?");
+  const results = await checkProfile(page);
+  const firstMatch = results.locator(".match-card").first();
+  const pathway = results.locator('[data-route-id="sg-employment-pass"]');
+  const salary = pathway.locator('[data-policy-id="sg-ep-stage-1-renewal"]');
+  const compass = pathway.locator('[data-policy-id="sg-ep-stage-2-compass"]');
+  const passed = pathway.getByText("All checked conditions met", { exact: true });
+  const renewalWindow = pathway.getByText(/ordinary EP renewal window has opened/);
+
+  await expect(pathway.locator("time")).toHaveText("2026-11-28");
+  await expect(type).toHaveValue("");
+  await expect(salary.getByText("More information needed", { exact: true })).toBeVisible();
+  await expect(compass.getByText("More information needed", { exact: true })).toBeVisible();
+  await expect(renewalWindow).toHaveCount(0);
+  await expect(firstMatch).toHaveAttribute("data-route-id", "uk-skilled-worker");
+
+  await type.selectOption("yes");
+  await enterCompassForty(page);
+  await answer("sgEpCompassShortRole").selectOption("yes");
+  await checkProfile(page);
+  await expect(passed).toHaveCount(2);
+  await expect(firstMatch).toHaveAttribute("data-route-id", "sg-employment-pass");
+
+  await type.selectOption("no");
+  await expect(answer("sgEpCompassC2")).toHaveValue("");
+  await expect(answer("sgEpCompassShortRole")).toHaveValue("");
+  await checkProfile(page);
+  await expect(pathway.getByText(/separate three-month renewal window/)).toBeVisible();
+  await expect(pathway.locator('[data-stage-id="qualifying-salary"]')).toContainText("No published check covers this stage");
+  await expect(renewalWindow).toHaveCount(0);
+  await expect(passed).toHaveCount(0);
+  await expect(firstMatch).toHaveAttribute("data-route-id", "uk-skilled-worker");
+
+  const snapshots = ["sg-ep-stage-1-renewal", "sg-ep-stage-2-compass"];
+  for (const present of snapshots) {
+    await page.route("**/api/assessment", async (route) => {
+      const live = await route.fetch();
+      const metadata = await live.json();
+      const epPolicies = metadata.policies["sg-employment-pass"].policies as { id: string }[];
+      metadata.policies["sg-employment-pass"].policies = epPolicies.filter(({ id }) => id === present);
+      await route.fulfill({ response: live, json: metadata });
+    });
+    await checkProfile(page);
+    await expect(type).toHaveValue("no");
+    await expect(passed).toHaveCount(0);
+    await expect(renewalWindow).toHaveCount(0);
+    await expect(firstMatch).toHaveAttribute("data-route-id", "uk-skilled-worker");
+
+    await type.selectOption("yes");
+    await checkProfile(page);
+    await expect(passed).toHaveCount(1);
+    await expect(firstMatch).toHaveAttribute("data-route-id", "uk-skilled-worker");
+    await type.selectOption("no");
+    await page.unroute("**/api/assessment");
+  }
+
+  await answer("sgEpRenewalExpiryDate").fill("2026-11-28");
+  await checkProfile(page);
+  await expect(salary.getByText("A checked requirement is unmet", { exact: true })).toBeVisible();
+  await expect(salary.getByText(/ask your employer to apply for a new pass/)).toBeVisible();
+  await expect(compass.getByText("These checks do not apply", { exact: true })).toBeVisible();
+  await expect(passed).toHaveCount(0);
 });

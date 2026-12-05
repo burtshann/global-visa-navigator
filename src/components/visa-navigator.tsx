@@ -6,6 +6,7 @@ import { categoryLabels, countries, type Category, type Country } from "../data/
 import { evaluatePathway, type Evaluation, type Localized, type Policy, type Profile } from "../domain/policy";
 import { prepareMatchingProfile } from "../data/matching-profile";
 import type { Assessment } from "../server/assessment";
+import { clearCanadianDatedEvidence } from "./ca-fsw-questions";
 import { copy } from "./navigator-copy";
 import { OfficialLink, PolicyDetails, PolicyStatus, routePolicies, type Language } from "./policy-result";
 import {
@@ -226,13 +227,15 @@ export function VisaNavigator({ directory, initialAssessment }: {
       lastUkContext.current = { ...currentUkContext, version: currentUkContext.version ?? last.version };
 
       const singaporeDate = current.localDates["sg-employment-pass"];
-      const assessmentDayChanged = singaporeDate !== localDates["sg-employment-pass"];
+      const singaporeDateChanged = singaporeDate !== localDates["sg-employment-pass"];
+      const canadaDateChanged = current.localDates["ca-express-entry"] !== localDates["ca-express-entry"];
       const currentCompassVersion = compassVersion(current);
       const compassVersionChanged = currentCompassVersion !== undefined && lastCompassVersion.current !== undefined
         && currentCompassVersion !== lastCompassVersion.current;
       if (currentCompassVersion !== undefined) lastCompassVersion.current = currentCompassVersion;
       const ukDraft = ukContextChanged ? clearUkSponsorConfirmations(draft) : draft;
-      const currentDraft = assessmentDayChanged || compassVersionChanged ? clearCompassEvidence(ukDraft) : ukDraft;
+      const singaporeDraft = singaporeDateChanged || compassVersionChanged ? clearCompassEvidence(ukDraft) : ukDraft;
+      const currentDraft = canadaDateChanged ? clearCanadianDatedEvidence(singaporeDraft) : singaporeDraft;
       setAssessment(current);
       setDraft(currentDraft);
       setCheckedProfile(prepareMatchingProfile(readProfile(currentDraft, currentQuestions), singaporeDate));

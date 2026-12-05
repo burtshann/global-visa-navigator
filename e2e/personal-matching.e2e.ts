@@ -643,6 +643,59 @@ test("separates the Canadian pre-pool 67-point threshold from later decisions on
   await expect(chineseResult.getByText("未评估获邀后的申请资格", { exact: true })).toBeVisible();
 });
 
+test("reconfirms Canadian language and education evidence at Toronto midnight", async ({ page }) => {
+  test.setTimeout(60_000);
+  try {
+    // A test result from 2024-12-05 reaches two years on the new Toronto date.
+    await writeFile(serverClock, "2026-12-05T04:59:00Z");
+    const answer = await openCanadianProfile(page);
+    const results = await checkProfile(page);
+    const canadian = results.locator('[data-route-id="ca-express-entry"]');
+    const score = canadian.locator(".points-breakdown > div").filter({ hasText: "Confirmed from your answers" }).locator("dd");
+    const met = canadian.getByText("All checked conditions met", { exact: true });
+    await expect(canadian.locator("time")).toHaveText("2026-12-04");
+    await expect(score).toHaveText("67");
+    await expect(met).toBeVisible();
+
+    await answer("SecondLanguage").selectOption("yes");
+    await answer("PartnerStatus").selectOption("eligible-accompanying");
+    await answer("PartnerLanguage").selectOption("yes");
+    await answer("FamilySize").fill("2");
+    await answer("FundsCad").fill("19001");
+    await checkProfile(page);
+    await expect(score).toHaveText("76");
+    await expect(met).toBeVisible();
+
+    await writeFile(serverClock, "2026-12-05T05:01:00Z");
+    await checkProfile(page);
+    await expect(canadian.locator("time")).toHaveText("2026-12-05");
+    for (const field of ["FirstTest", "SecondLanguage", "PartnerLanguage", "Education"]) {
+      await expect(answer(field)).toHaveValue("");
+    }
+    await expect(answer("Reading")).toHaveValue("8");
+    await expect(answer("Speaking")).toHaveValue("7");
+    await expect(answer("FundsCad")).toHaveValue("19001");
+    await expect(answer("PartnerStudy")).toHaveValue("no");
+    await expect(canadian.getByText("More information needed", { exact: true })).toBeVisible();
+    await expect(met).toHaveCount(0);
+
+    await answer("Education").selectOption("three-plus");
+    await answer("SecondLanguage").selectOption("no");
+    await answer("PartnerLanguage").selectOption("no");
+    await answer("FirstTest").selectOption("no");
+    await checkProfile(page);
+    await expect(canadian.getByText("A checked requirement is unmet", { exact: true })).toBeVisible();
+
+    // The applicant supplies a current test with the same levels.
+    await answer("FirstTest").selectOption("yes");
+    await checkProfile(page);
+    await expect(score).toHaveText("67");
+    await expect(met).toBeVisible();
+    await expect(canadian.getByText("Full eligibility still needs review", { exact: true })).toBeVisible();
+  } finally {
+    await rm(serverClock, { force: true });
+  }
+});
 
 for (const field of ["PartnerLanguage", "PartnerStudy", "PartnerWork"]) {
   test(`rechecks the family size when Canadian ${field} points are claimed`, async ({ page }) => {
@@ -772,6 +825,7 @@ test("checks three countries in one private draft across their local dates and a
     await expect(results).toHaveCount(0);
     await expect(uk("ukSkilledPayConfirmed")).toHaveValue("yes");
     await expect(sg("sgEpCompassC2")).toHaveValue("20");
+    await expect(ca("FirstTest")).toHaveValue("yes");
     await expect(ca("FundsCad")).toHaveValue(privateFunds);
     await page.unroute("**/api/assessment");
     await checkProfile(page);
@@ -784,6 +838,7 @@ test("checks three countries in one private draft across their local dates and a
     await expect(sg("sgEpCompassC2")).toHaveValue("");
     await expect(uk("ukSkilledPayConfirmed")).toHaveValue("yes");
     await expect(expressEntry.locator("time")).toHaveText("2026-12-31");
+    await expect(ca("FirstTest")).toHaveValue("yes");
     await expect(rank.nth(0)).toHaveAttribute("data-route-id", "ca-express-entry");
     await expect(rank.nth(1)).toHaveAttribute("data-route-id", "uk-skilled-worker");
     await enterCompassForty(page);
@@ -800,6 +855,13 @@ test("checks three countries in one private draft across their local dates and a
     await checkProfile(page);
     await expect(expressEntry.locator("time")).toHaveText("2027-01-01");
     await expect(ca("FundsCad")).toHaveValue(privateFunds);
+    await expect(ca("FirstTest")).toHaveValue("");
+    await expect(ca("Education")).toHaveValue("");
+    await expect(ca("SecondLanguage")).toHaveValue("no");
+    await expect(expressEntry.getByText(pending, { exact: true })).toBeVisible();
+    await ca("FirstTest").selectOption("yes");
+    await ca("Education").selectOption("three-plus");
+    await checkProfile(page);
     await expect(expressEntry.getByText(met, { exact: true })).toBeVisible();
     await ca("Listening").fill("7");
     await checkProfile(page);

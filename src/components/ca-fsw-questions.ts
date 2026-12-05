@@ -1,5 +1,22 @@
 import { caFswAdaptability, caFswEducation, caFswOfferOptions, caFswPartnerOptions, caFswSkills } from "../data/ca-federal-skilled-worker";
-import type { Question } from "./profile-questions";
+import type { ProfileDraft, Question } from "./profile-questions";
+
+const languageValidityInputs = [
+  "answer:caFswFirstTest",
+  "answer:caFswSecondLanguage",
+  "answer:caFswPartnerLanguage",
+];
+
+export function clearCanadianDatedEvidence(draft: ProfileDraft): ProfileDraft {
+  const updated = { ...draft };
+  for (const input of languageValidityInputs) {
+    if (updated[input] === "yes") delete updated[input];
+  }
+  // The same selection can be backed by a Canadian credential or an expiring ECA.
+  const education = updated["answer:caFswEducation"];
+  if (education && education !== "none") delete updated["answer:caFswEducation"];
+  return updated;
+}
 
 const levels: Record<string, Question> = Object.fromEntries(caFswSkills.map(({ id, label }) => [
   `answer:caFsw${id}`,
@@ -26,15 +43,18 @@ export const caFswQuestions = {
     type: "choice", section: "education",
     label: { en: "Highest education you can document for federal skilled worker points", zh: "可用于联邦技术移民积分的最高可证明学历" },
     help: {
-      en: "Use a completed Canadian credential or an accepted immigration ECA showing the Canadian equivalent and less than five years old. Use the designated professional body if IRCC requires it for your primary occupation. A qualifying professional degree must be for a provincially regulated TEER 1 occupation. Leave blank if your evidence is uncertain.",
-      zh: "按已完成的加拿大学历，或未满五年且显示加拿大同等学历的认可移民用途 ECA 填写。若 IRCC 要求主要职业由指定专业机构评估，请使用该机构的 ECA。符合要求的执业专业学位须对应由省级机构监管的 TEER 1 职业。证明不确定时请留空。",
+      en: "Use a completed Canadian credential or an accepted immigration ECA showing the Canadian equivalent and less than five years old. Use the designated professional body if IRCC requires it for your primary occupation. A qualifying professional degree must be for a provincially regulated TEER 1 occupation. Leave blank if your evidence is uncertain. Reconfirm your selection when the Toronto assessment date changes.",
+      zh: "按已完成的加拿大学历，或未满五年且显示加拿大同等学历的认可移民用途 ECA 填写。若 IRCC 要求主要职业由指定专业机构评估，请使用该机构的 ECA。符合要求的执业专业学位须对应由省级机构监管的 TEER 1 职业。证明不确定时请留空。多伦多核对日期变更时，请重新确认学历选项。",
     },
     options: [...caFswEducation, { value: "none", label: { en: "Confirmed no qualifying credential or evidence", zh: "确认没有合格的学历或证明" } }],
   },
   "answer:caFswFirstTest": {
     type: "yes-no", section: "education",
     label: { en: "Do you have an IRCC-approved English or French test result less than two years old?", zh: "你是否持有未满两年且 IRCC 认可的英语或法语考试成绩？" },
-    help: { en: "Choose the language you are counting as your first official language. Enter the accredited result’s equivalent levels below.", zh: "选择计为第一官方语言的语种，并在下方填写认可成绩换算后的等级。" },
+    help: {
+      en: "Choose the language you are counting as your first official language. Enter the accredited result’s equivalent levels below. Reconfirm that your language tests are still valid when the Toronto assessment date changes.",
+      zh: "选择计为第一官方语言的语种，并在下方填写认可成绩换算后的等级。多伦多核对日期变更时，请重新确认语言考试成绩仍有效。",
+    },
   },
   ...levels,
   "answer:caFswSecondLanguage": {

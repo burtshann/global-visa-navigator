@@ -590,6 +590,297 @@ test.describe("mobile viewport", () => {
   });
 });
 
+async function openCanadianProfile(page: Page) {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openEnglish(page);
+  await page.getByLabel("Main goal").selectOption("skilled-migration");
+  return enterCanadianEvidence(page);
+}
+
+async function enterCanadianEvidence(page: Page) {
+  const answer = (name: string) => page.locator(`#question-ca-express-entry-caFsw${name}`);
+  for (const field of ["OutsideQuebec", "FirstTest", "PrimaryWork", "FundsDocumentable"]) {
+    await answer(field).selectOption("yes");
+  }
+  for (const field of ["SecondLanguage", "CanadianWork", "CanadianStudy", "PartnerLanguage", "PartnerStudy", "PartnerWork", "CanadianRelative"]) {
+    await answer(field).selectOption("no");
+  }
+  await answer("Offer").selectOption("none");
+  await answer("PartnerStatus").selectOption("no-partner");
+  await answer("Education").selectOption("three-plus");
+  for (const [field, value] of Object.entries({
+    Age: "30", Reading: "8", Writing: "8", Listening: "8", Speaking: "7",
+    WorkYears: "6", FamilySize: "1", FundsCad: "15263",
+  })) {
+    await answer(field).fill(value);
+  }
+  return answer;
+}
+
+test("separates the Canadian pre-pool 67-point threshold from later decisions on mobile", async ({ page }) => {
+  const answer = await openCanadianProfile(page);
+  const results = await checkProfile(page);
+  const canadian = results.locator('[data-route-id="ca-express-entry"]');
+  const score = canadian.locator(".points-breakdown > div").filter({ hasText: "Confirmed from your answers" }).locator("dd");
+  await expect(score).toHaveText("67");
+  await expect(canadian.getByText("All checked conditions met", { exact: true })).toBeVisible();
+  await expect(canadian.getByText("CRS score not calculated", { exact: true })).toBeVisible();
+  await expect(canadian.getByText("Invitation not verified", { exact: true })).toBeVisible();
+  await expect(canadian.getByText("Application eligibility not assessed", { exact: true })).toBeVisible();
+
+  await answer("Listening").fill("7");
+  await checkProfile(page);
+  await expect(score).toHaveText("66");
+  await expect(canadian.getByText("A checked requirement is unmet", { exact: true })).toBeVisible();
+
+  await answer("Listening").fill("");
+  await checkProfile(page);
+  await expect(canadian.getByText("More information needed", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "简体中文", exact: true }).click();
+  const chineseResult = page.getByRole("region", { name: "你的路径核对结果" })
+    .locator('[data-route-id="ca-express-entry"]');
+  await expect(chineseResult.getByText("未核实是否收到邀请", { exact: true })).toBeVisible();
+  await expect(chineseResult.getByText("未评估获邀后的申请资格", { exact: true })).toBeVisible();
+});
+
+test("reconfirms Canadian language and education evidence at Toronto midnight", async ({ page }) => {
+  test.setTimeout(60_000);
+  try {
+    // A test result from 2024-12-05 reaches two years on the new Toronto date.
+    await writeFile(serverClock, "2026-12-05T04:59:00Z");
+    const answer = await openCanadianProfile(page);
+    const results = await checkProfile(page);
+    const canadian = results.locator('[data-route-id="ca-express-entry"]');
+    const score = canadian.locator(".points-breakdown > div").filter({ hasText: "Confirmed from your answers" }).locator("dd");
+    const met = canadian.getByText("All checked conditions met", { exact: true });
+    await expect(canadian.locator("time")).toHaveText("2026-12-04");
+    await expect(score).toHaveText("67");
+    await expect(met).toBeVisible();
+
+    await answer("SecondLanguage").selectOption("yes");
+    await answer("PartnerStatus").selectOption("eligible-accompanying");
+    await answer("PartnerLanguage").selectOption("yes");
+    await answer("FamilySize").fill("2");
+    await answer("FundsCad").fill("19001");
+    await checkProfile(page);
+    await expect(score).toHaveText("76");
+    await expect(met).toBeVisible();
+
+    await writeFile(serverClock, "2026-12-05T05:01:00Z");
+    await checkProfile(page);
+    await expect(canadian.locator("time")).toHaveText("2026-12-05");
+    for (const field of ["FirstTest", "SecondLanguage", "PartnerLanguage", "Education"]) {
+      await expect(answer(field)).toHaveValue("");
+    }
+    await expect(answer("Reading")).toHaveValue("8");
+    await expect(answer("Speaking")).toHaveValue("7");
+    await expect(answer("FundsCad")).toHaveValue("19001");
+    await expect(answer("PartnerStudy")).toHaveValue("no");
+    await expect(canadian.getByText("More information needed", { exact: true })).toBeVisible();
+    await expect(met).toHaveCount(0);
+
+    await answer("Education").selectOption("three-plus");
+    await answer("SecondLanguage").selectOption("no");
+    await answer("PartnerLanguage").selectOption("no");
+    await answer("FirstTest").selectOption("no");
+    await checkProfile(page);
+    await expect(canadian.getByText("A checked requirement is unmet", { exact: true })).toBeVisible();
+
+    // The applicant supplies a current test with the same levels.
+    await answer("FirstTest").selectOption("yes");
+    await checkProfile(page);
+    await expect(score).toHaveText("67");
+    await expect(met).toBeVisible();
+    await expect(canadian.getByText("Full eligibility still needs review", { exact: true })).toBeVisible();
+  } finally {
+    await rm(serverClock, { force: true });
+  }
+});
+
+for (const field of ["PartnerLanguage", "PartnerStudy", "PartnerWork"]) {
+  test(`rechecks the family size when Canadian ${field} points are claimed`, async ({ page }) => {
+    const answer = await openCanadianProfile(page);
+    await answer("Reading").fill("7");
+    await answer("WorkYears").fill("2");
+    await answer("PartnerStatus").selectOption("eligible-accompanying");
+    await answer(field).selectOption("yes");
+
+    const results = await checkProfile(page);
+    const canadian = results.locator('[data-route-id="ca-express-entry"]');
+    const score = canadian.locator(".points-breakdown > div").filter({ hasText: "Confirmed from your answers" }).locator("dd");
+    await expect(score).toHaveText("67");
+    await expect(canadian.getByText("More information needed", { exact: true })).toBeVisible();
+    await expect(canadian.getByText("Minimum for these answers", { exact: true })).toHaveCount(0);
+    await expect(canadian.getByText(/Confirm your family size/)).toBeVisible();
+
+    await answer("FamilySize").fill("2");
+    await answer("FundsCad").fill("19000.99");
+    await checkProfile(page);
+    await expect(canadian.getByText("19,001 CAD", { exact: true })).toBeVisible();
+    await expect(canadian.getByText("A checked requirement is unmet", { exact: true })).toBeVisible();
+
+    await answer("FundsCad").fill("19001");
+    await checkProfile(page);
+    await expect(canadian.getByText("All checked conditions met", { exact: true })).toBeVisible();
+  });
+}
+
+test("keeps Canadian partner status and the funds exemption independent", async ({ page }) => {
+  const answer = await openCanadianProfile(page);
+  await answer("Reading").fill("7");
+  await answer("WorkYears").fill("2");
+  await answer("PartnerWork").selectOption("yes");
+  await answer("FamilySize").fill("2");
+  await answer("FundsCad").fill("19001");
+
+  await answer("PartnerStatus").selectOption("other-partner");
+  const results = await checkProfile(page);
+  const canadian = results.locator('[data-route-id="ca-express-entry"]');
+  const score = canadian.locator(".points-breakdown > div").filter({ hasText: "Confirmed from your answers" }).locator("dd");
+  await expect(score).toHaveText("62");
+  await expect(canadian.getByText("A checked requirement is unmet", { exact: true })).toBeVisible();
+
+  await answer("PartnerStatus").selectOption("");
+  await checkProfile(page);
+  await expect(score).toHaveText("62");
+  await expect(canadian.getByText("More information needed", { exact: true })).toBeVisible();
+
+  await answer("PartnerStatus").selectOption("eligible-accompanying");
+  await answer("FamilySize").fill("1");
+  await answer("Offer").selectOption("ordinary-exempt");
+  await checkProfile(page);
+  await expect(canadian.getByText("All checked conditions met", { exact: true })).toBeVisible();
+  await expect(canadian.getByText("Minimum for these answers", { exact: true })).toHaveCount(0);
+});
+
+test("credits a Canadian primary work year while the total is blank", async ({ page }) => {
+  const answer = await openCanadianProfile(page);
+  await answer("Education").selectOption("doctoral");
+  for (const skill of ["Reading", "Writing", "Listening", "Speaking"]) await answer(skill).fill("9");
+  await answer("WorkYears").fill("");
+
+  const results = await checkProfile(page);
+  const canadian = results.locator('[data-route-id="ca-express-entry"]');
+  const score = canadian.locator(".points-breakdown > div").filter({ hasText: "Confirmed from your answers" }).locator("dd");
+  const possible = canadian.locator(".points-breakdown > div").filter({ hasText: "Possible with missing evidence" }).locator("dd");
+  await expect(score).toHaveText("70");
+  await expect(possible).toHaveText("76");
+  await expect(canadian.getByText("All checked conditions met", { exact: true })).toBeVisible();
+
+  await answer("WorkYears").fill("0");
+  await checkProfile(page);
+  await expect(score).toHaveText("61");
+  await expect(canadian.getByText("More information needed", { exact: true })).toBeVisible();
+
+  await answer("WorkYears").fill("1");
+  await checkProfile(page);
+  await expect(score).toHaveText("70");
+  await expect(possible).toHaveText("70");
+});
+
+test("checks three countries in one private draft across their local dates and a policy outage", async ({ page }) => {
+  test.setTimeout(60_000);
+  const privateFunds = "15263.17";
+  const requests: string[] = [];
+  page.on("request", (request) => requests.push(`${request.url()} ${request.postData() ?? ""}`));
+  await page.setViewportSize({ width: 390, height: 844 });
+  try {
+    await writeFile(serverClock, "2026-12-31T15:59:00Z");
+    await openEnglish(page);
+    await enterUkJob(page);
+    const uk = ukAnswers(page);
+    await uk("ukSkilledApplyingFromAbroad").selectOption("yes");
+    await uk("ukSkilledUsingAfghanNationality").selectOption("no");
+    await confirmUkCoS(page);
+
+    const sg = sgEpAnswers(page);
+    await sg("sgEpInitialApplication").selectOption("yes");
+    await sg("sgEpSingaporeJobOffer").selectOption("yes");
+    await sg("sgEpAge").fill("30");
+    await sg("sgEpFinancialSector").selectOption("no");
+    await sg("sgEpFixedMonthlySalarySgd").fill("10000");
+    await enterCompassForty(page);
+
+    const ca = await enterCanadianEvidence(page);
+    await ca("FundsCad").fill(privateFunds);
+    await page.getByLabel("Main goal").selectOption("");
+    const results = await checkProfile(page);
+    const worker = results.locator('[data-route-id="uk-skilled-worker"]');
+    const pass = results.locator('[data-route-id="sg-employment-pass"]');
+    const expressEntry = results.locator('[data-route-id="ca-express-entry"]');
+    const rank = results.locator(".match-card");
+    const met = "All checked conditions met";
+    const pending = "More information needed";
+    for (const pathway of [worker, pass, expressEntry]) {
+      await expect(pathway.getByText("Full eligibility still needs review", { exact: true })).toBeVisible();
+    }
+    await expect(worker.getByText(met, { exact: true })).toBeVisible();
+    await expect(pass.getByText(met, { exact: true })).toHaveCount(2);
+    await expect(expressEntry.getByText(met, { exact: true })).toBeVisible();
+    await expect(expressEntry.getByText("Invitation not verified", { exact: true })).toBeVisible();
+
+    await page.route("**/api/assessment", (route) => route.fulfill({ status: 503 }));
+    await page.getByRole("button", { name: "Check published rules" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Current rules could not be loaded" })).toBeVisible();
+    await expect(results).toHaveCount(0);
+    await expect(uk("ukSkilledPayConfirmed")).toHaveValue("yes");
+    await expect(sg("sgEpCompassC2")).toHaveValue("20");
+    await expect(ca("FirstTest")).toHaveValue("yes");
+    await expect(ca("FundsCad")).toHaveValue(privateFunds);
+    await page.unroute("**/api/assessment");
+    await checkProfile(page);
+    await expect(pass.getByText(met, { exact: true })).toHaveCount(2);
+
+    await writeFile(serverClock, "2026-12-31T16:01:00Z");
+    await checkProfile(page);
+    await expect(pass.locator("time")).toHaveText("2027-01-01");
+    await expect(pass.locator('[data-policy-id="sg-ep-stage-2-compass"]').getByText(pending, { exact: true })).toBeVisible();
+    await expect(sg("sgEpCompassC2")).toHaveValue("");
+    await expect(uk("ukSkilledPayConfirmed")).toHaveValue("yes");
+    await expect(expressEntry.locator("time")).toHaveText("2026-12-31");
+    await expect(ca("FirstTest")).toHaveValue("yes");
+    await expect(rank.nth(0)).toHaveAttribute("data-route-id", "ca-express-entry");
+    await expect(rank.nth(1)).toHaveAttribute("data-route-id", "uk-skilled-worker");
+    await enterCompassForty(page);
+
+    await writeFile(serverClock, "2027-01-01T00:01:00Z");
+    await checkProfile(page);
+    await expect(worker.locator("time")).toHaveText("2027-01-01");
+    await expectUkEvidenceCleared(page);
+    await expect(sg("sgEpCompassC2")).toHaveValue("20");
+    await expect(expressEntry.locator("time")).toHaveText("2026-12-31");
+    await expect(rank.nth(1)).toHaveAttribute("data-route-id", "sg-employment-pass");
+
+    await writeFile(serverClock, "2027-01-01T05:01:00Z");
+    await checkProfile(page);
+    await expect(expressEntry.locator("time")).toHaveText("2027-01-01");
+    await expect(ca("FundsCad")).toHaveValue(privateFunds);
+    await expect(ca("FirstTest")).toHaveValue("");
+    await expect(ca("Education")).toHaveValue("");
+    await expect(ca("SecondLanguage")).toHaveValue("no");
+    await expect(expressEntry.getByText(pending, { exact: true })).toBeVisible();
+    await ca("FirstTest").selectOption("yes");
+    await ca("Education").selectOption("three-plus");
+    await checkProfile(page);
+    await expect(expressEntry.getByText(met, { exact: true })).toBeVisible();
+    await ca("Listening").fill("7");
+    await checkProfile(page);
+    await expect(rank.first()).toHaveAttribute("data-route-id", "sg-employment-pass");
+    await expect(expressEntry.getByText("A checked requirement is unmet", { exact: true })).toBeVisible();
+    await expect(pass.getByText(met, { exact: true })).toHaveCount(2);
+
+    await page.getByRole("button", { name: "简体中文", exact: true }).click();
+    const chineseResult = page.getByRole("region", { name: "你的路径核对结果" })
+      .locator('[data-route-id="ca-express-entry"]');
+    await expect(chineseResult.getByText("未核实是否收到邀请", { exact: true })).toBeVisible();
+    await expect(chineseResult.getByText("完整资格仍待核实", { exact: true })).toBeVisible();
+    expect(requests.some((request) => request.includes(privateFunds))).toBe(false);
+    expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(privateFunds);
+  } finally {
+    await rm(serverClock, { force: true });
+  }
+});
+
 test("checks a Singapore renewal and unknown COMPASS points in both languages on mobile", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   try {
@@ -807,7 +1098,7 @@ test("requires the ordinary pass type for the 180-day renewal window", async ({ 
   const passed = pathway.getByText("All checked conditions met", { exact: true });
   const renewalWindow = pathway.getByText(/ordinary EP renewal window has opened/);
 
-  await expect(pathway.locator("time")).toHaveText("2026-11-27");
+  await expect(pathway.locator("time")).toHaveText("2026-11-28");
   await expect(type).toHaveValue("");
   await expect(salary.getByText("More information needed", { exact: true })).toBeVisible();
   await expect(compass.getByText("More information needed", { exact: true })).toBeVisible();
@@ -854,7 +1145,7 @@ test("requires the ordinary pass type for the 180-day renewal window", async ({ 
     await page.unroute("**/api/assessment");
   }
 
-  await answer("sgEpRenewalExpiryDate").fill("2026-11-27");
+  await answer("sgEpRenewalExpiryDate").fill("2026-11-28");
   await checkProfile(page);
   await expect(salary.getByText("A checked requirement is unmet", { exact: true })).toBeVisible();
   await expect(salary.getByText(/ask your employer to apply for a new pass/)).toBeVisible();

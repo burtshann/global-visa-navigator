@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { evaluatePolicy } from "../domain/policy";
 import { categoryLabels, countries, routes } from "./catalog";
 
-const verifiedDate = "2026-11-27";
+const verifiedDate = "2026-11-28";
 
 describe("published visa catalog", () => {
   it("covers all nine destinations and all five categories with official links", () => {
@@ -28,7 +28,7 @@ describe("published visa catalog", () => {
     }));
     expect(current).toEqual([
       "uk-graduate", "de-opportunity-card-skilled-worker", "de-opportunity-card-points",
-      "uk-skilled-worker-initial", "sg-ep-stage-1-2025", "sg-ep-stage-1-renewal", "sg-ep-stage-2-compass",
+      "ca-federal-skilled-worker", "uk-skilled-worker-initial", "sg-ep-stage-1-2025", "sg-ep-stage-1-renewal", "sg-ep-stage-2-compass",
     ]);
 
     const singapore = routes.find(({ id }) => id === "sg-employment-pass");
@@ -40,7 +40,7 @@ describe("published visa catalog", () => {
       ]);
     }
 
-    const directoryOnly = routes.find(({ id }) => id === "ca-express-entry");
+    const directoryOnly = routes.find(({ id }) => id === "ca-pgwp");
     expect(evaluatePolicy(directoryOnly?.policy, {}, verifiedDate).status).toBe("rules-not-covered");
   });
 

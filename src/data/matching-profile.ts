@@ -1,4 +1,5 @@
 import { isDate, type Profile } from "../domain/policy";
+import { caFswEducation, caFswOfferOptions, caFswPartnerAdaptability, caFswPartnerOptions, caFswSkills } from "./ca-federal-skilled-worker";
 import { sgEpCompassCriteria } from "./sg-ep-compass";
 
 export const de2026MonthlyMeansEur = 1_091;
@@ -82,6 +83,37 @@ export function prepareMatchingProfile(profile: Profile, singaporeDate?: string)
     } else {
       jobOffer = true;
     }
+  }
+
+  if (Object.keys(answers).some((key) => key.startsWith("caFsw"))) {
+    answers.caFswAge = wholeYears(answers.caFswAge, 120);
+    const workYears = wholeYears(answers.caFswWorkYears, 10);
+    answers.caFswWorkYears = workYears;
+    if (workYears === 0 && answers.caFswPrimaryWork === true) {
+      answers.caFswPrimaryWork = undefined;
+      answers.caFswWorkYears = undefined;
+    }
+    for (const { id } of caFswSkills) {
+      const key = `caFsw${id}`;
+      answers[key] = wholeYears(answers[key], 12);
+    }
+    if (answers.caFswEducation !== "none" && !caFswEducation.some(({ value }) => value === answers.caFswEducation)) {
+      answers.caFswEducation = undefined;
+    }
+    if (answers.caFswOffer === "policy-pending" || !caFswOfferOptions.some(({ value }) => value === answers.caFswOffer)) {
+      answers.caFswOffer = undefined;
+    }
+    const partnerStatus = answers.caFswPartnerStatus;
+    if (!caFswPartnerOptions.some(({ value }) => value === partnerStatus)) answers.caFswPartnerStatus = undefined;
+    const hasPartner = partnerStatus === "eligible-accompanying" || partnerStatus === "other-partner"
+      || caFswPartnerAdaptability.some(({ id }) => answers[id] === true);
+    const familySize = wholeYears(answers.caFswFamilySize, 100_000);
+    // Contradictory evidence leaves the threshold unknown until the count is confirmed.
+    answers.caFswConfirmedFamilySize = familySize !== undefined && familySize >= (hasPartner ? 2 : 1)
+      ? familySize
+      : undefined;
+    const funds = hundredths(answers.caFswFundsCad);
+    answers.caFswFundsCad = funds === undefined ? undefined : funds / 100;
   }
 
   return { ...profile, age: wholeYears(profile.age, 120), jobOffer, answers };

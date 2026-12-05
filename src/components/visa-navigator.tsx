@@ -6,6 +6,7 @@ import { categoryLabels, countries, type Category, type Country } from "../data/
 import { evaluatePathway, type Evaluation, type Localized, type Policy, type Profile } from "../domain/policy";
 import { prepareMatchingProfile } from "../data/matching-profile";
 import type { Assessment } from "../server/assessment";
+import { clearCanadianDatedEvidence } from "./ca-fsw-questions";
 import { copy } from "./navigator-copy";
 import { OfficialLink, PolicyDetails, PolicyStatus, routePolicies, type Language } from "./policy-result";
 import {
@@ -73,6 +74,20 @@ function assessmentRoutes(directory: readonly Route[], assessment: Assessment) {
   return directory.map((route) => ({ ...route, ...assessment.policies[route.id] }));
 }
 
+function LaterStages({ route, language }: { route: Route; language: Language }) {
+  if (!route.laterStages?.length) return null;
+  return (
+    <dl className="match-statuses">
+      {route.laterStages.map(({ id, title, status, url }) => (
+        <div key={id}>
+          <dt><OfficialLink className="text-link" href={url} label={title[language]} /></dt>
+          <dd>{status[language]}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 function MatchCard({ route, match, language, localDate }: {
   route: Route;
   match: RouteMatch;
@@ -115,6 +130,7 @@ function MatchCard({ route, match, language, localDate }: {
           </div>
         );
       })}
+      <LaterStages route={route} language={language} />
       <OfficialLink className="text-link" href={route.officialUrl} label={t("officialDetails")} />
     </li>
   );
@@ -211,13 +227,15 @@ export function VisaNavigator({ directory, initialAssessment }: {
       lastUkContext.current = { ...currentUkContext, version: currentUkContext.version ?? last.version };
 
       const singaporeDate = current.localDates["sg-employment-pass"];
-      const assessmentDayChanged = singaporeDate !== localDates["sg-employment-pass"];
+      const singaporeDateChanged = singaporeDate !== localDates["sg-employment-pass"];
+      const canadaDateChanged = current.localDates["ca-express-entry"] !== localDates["ca-express-entry"];
       const currentCompassVersion = compassVersion(current);
       const compassVersionChanged = currentCompassVersion !== undefined && lastCompassVersion.current !== undefined
         && currentCompassVersion !== lastCompassVersion.current;
       if (currentCompassVersion !== undefined) lastCompassVersion.current = currentCompassVersion;
       const ukDraft = ukContextChanged ? clearUkSponsorConfirmations(draft) : draft;
-      const currentDraft = assessmentDayChanged || compassVersionChanged ? clearCompassEvidence(ukDraft) : ukDraft;
+      const singaporeDraft = singaporeDateChanged || compassVersionChanged ? clearCompassEvidence(ukDraft) : ukDraft;
+      const currentDraft = canadaDateChanged ? clearCanadianDatedEvidence(singaporeDraft) : singaporeDraft;
       setAssessment(current);
       setDraft(currentDraft);
       setCheckedProfile(prepareMatchingProfile(readProfile(currentDraft, currentQuestions), singaporeDate));
@@ -473,6 +491,7 @@ export function VisaNavigator({ directory, initialAssessment }: {
                         <PolicyDetails language={language} policy={policy} />
                       </div>
                     ))}
+                    <LaterStages route={route} language={language} />
                     <div className="route-actions">
                       <OfficialLink className="text-link" href={route.officialUrl} label={t("officialDetails")} />
                       <button className="button button--outline button--compact" type="button" aria-pressed={selected} aria-label={`${t("compare")} · ${route.name[language]}`} disabled={!selected && comparison.length === 3} onClick={() => toggleComparison(route.id)}>

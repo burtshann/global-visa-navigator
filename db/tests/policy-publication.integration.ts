@@ -102,6 +102,23 @@ async function exercisePublication(reader: Pool, stager: Pool, reviewer: Pool, u
     assert.equal(approved.review_status, "approved");
   }
   assert.deepEqual(await published(), visibleVersions(routes), "Production reader must see the exact approved Git snapshots");
+
+  const changedIds = new Set(["ca-federal-skilled-worker", "uk-skilled-worker-initial", "sg-ep-stage-2-compass"]);
+  const changeSnapshot = (policy: (typeof policies)[number]["policy"]) => changedIds.has(policy.id)
+    ? { ...policy, assessmentLabel: { en: "Unapproved fixture", zh: "未批准的测试数据" } }
+    : policy;
+  const changedCatalog = routes.map((route) => ({
+    ...route,
+    policy: route.policy && changeSnapshot(route.policy),
+    policies: route.policies?.map(changeSnapshot),
+  }));
+  const expectedUnchanged = policies.filter(({ policy }) => !changedIds.has(policy.id))
+    .map(({ policy }) => policy.id + "@" + policy.version).sort();
+  assert.deepEqual(
+    visibleVersions(await readPublishedRoutes(changedCatalog, reader)),
+    expectedUnchanged,
+    "Each country must hide an altered snapshot with the same ID and version while other checks stay published",
+  );
   await afterApproval?.();
 
   for (const { route, policy } of policies) {

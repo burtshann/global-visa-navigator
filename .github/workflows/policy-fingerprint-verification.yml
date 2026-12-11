@@ -1,0 +1,47 @@
+name: Independent policy fingerprint verification
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  observe:
+    # Match the independent reviewer's login on re-runs and user ID on dispatch.
+    if: >-
+      github.repository == 'burtshann/global-visa-navigator' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor_id == '181185453' &&
+      github.triggering_actor == 'Burt-Shann'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Observe the six official sources at the reviewed commit
+        shell: bash
+        env:
+          POLICY_COMMIT: c9b653177c01da66fbf4b03c88b4763b182906bb
+          EXPECTED_BASELINE: 7788cc7901f197c31735639336aa4091642e9f6c
+        run: |
+          source_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$source_dir"' EXIT
+          cd "$source_dir"
+          git init --quiet
+          env -i PATH="$PATH" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
+            git -c http.followRedirects=false fetch --no-tags --depth=1 \
+            https://github.com/burtshann/global-visa-navigator.git "$POLICY_COMMIT"
+          git checkout --quiet --detach FETCH_HEAD
+
+          policy_commit="$(git rev-parse HEAD)"
+          baseline_file=db/policy-sources.baseline.json
+          baseline_blob="$(git hash-object "$baseline_file")"
+          printf 'workflow_commit=%s\npolicy_commit=%s\nbaseline_blob=%s\n' \
+            "$GITHUB_SHA" "$policy_commit" "$baseline_blob"
+          test "$policy_commit" = "$POLICY_COMMIT"
+          test "$baseline_blob" = "$EXPECTED_BASELINE"
+          env -i PATH="$PATH" node --version
+
+          status=0
+          env -i PATH="$PATH" node scripts/check-policy-sources.mjs || status=$?
+          printf 'policy_check_exit=%s\n' "$status"
+          test "$(git hash-object "$baseline_file")" = "$baseline_blob"
+          exit "$status"
